@@ -2,8 +2,8 @@ import { randomBytes, randomInt } from 'node:crypto'
 import { WebSocket, type WebSocketServer } from 'ws'
 import { applyAction, createMatch, type Match, type Result, type Seat } from '../src/game/rules.ts'
 import {
-  RECONNECT_MS, ROOM_ALPHABET, TURN_MS,
-  type ClientMessage, type RoomPlayer, type RoomState, type ServerMessage,
+  PROTOCOL, RECONNECT_MS, ROOM_ALPHABET, TURN_MS,
+  type ChatMessage, type ClientMessage, type Preference, type RoomPlayer, type RoomState, type ServerMessage,
 } from '../src/protocol.ts'
 
 const IDLE_MS = 15 * 60_000
@@ -17,6 +17,8 @@ interface Player {
   reconnectUntil: number | null
   left: boolean
   rematch: boolean
+  preference: Preference | null
+  recentChats: number[]
   lastDraw: number
 }
 
@@ -26,26 +28,26 @@ interface Room {
   players: [Player, Player | null]
   match: Match | null
   round: number
-  first: Seat
+  chat: ChatMessage[]
   drawOffer: Seat | null
   deadline: number | null
   expires: number
 }
 
-function newPlayer(socket: WebSocket, name: unknown, seat: Seat): Player {
+function newPlayer(socket: WebSocket, name: unknown): Player {
   const clean = typeof name === 'string'
     ? name.replace(/[\p{Cc}\p{Cf}]/gu, '').trim().replace(/\s+/gu, ' ')
     : ''
   return {
-    socket, name: Array.from(clean).slice(0, 12).join('') || (seat === 0 ? '棋友一' : '棋友二'),
+    socket, name: Array.from(clean).slice(0, 12).join(''),
     token: randomBytes(24).toString('base64url'), reconnectUntil: null,
-    left: false, rematch: false, lastDraw: -Infinity,
+    left: false, rematch: false, preference: null, recentChats: [], lastDraw: -Infinity,
   }
 }
 
-function publicPlayer(p: Player): RoomPlayer {
+function publicPlayer(p: Player, seat: Seat): RoomPlayer {
   return {
-    name: p.name, online: !!p.socket, reconnectUntil: p.reconnectUntil,
+    name: p.name || (seat === 0 ? '棋友一' : '棋友二'), online: !!p.socket, reconnectUntil: p.reconnectUntil,
     left: p.left, rematch: p.rematch,
   }
 }
@@ -60,7 +62,7 @@ function error(socket: WebSocket, message: string) {
   send(socket, { type: 'error', message })
 }
 
-function broadcast(room: Room, now: number) {
+function broadcast(room: Room, now: number, historyFor?: Seat) {
   const [host, guest] = room.players
   for (const seat of SEATS) {
     const player = room.players[seat]
@@ -68,26 +70,60 @@ function broadcast(room: Room, now: number) {
     // Keep the draw pile and both sockets private. Only the recipient gets a resume token.
     send(player.socket, {
       type: 'state', code: room.code, seat, token: player.token, mode: room.mode,
-      players: [publicPlayer(host), guest ? publicPlayer(guest) : null],
+      players: [publicPlayer(host, 0), guest ? publicPlayer(guest, 1) : null],
+      preference: player.preference, opponentReady: room.players[other(seat)]?.preference != null,
+      ...(historyFor === seat ? { chat: room.chat } : {}),
       game: room.match?.game ?? null, round: room.round, drawOffer: room.drawOffer,
       deadline: room.deadline, now,
     })
   }
 }
 
-function start(room: Room, now: number) {
-  if (room.round > 0) room.first = other(room.first)
+function beginSelection(room: Room, now: number) {
   room.round++
-  room.match = createMatch(room.first, () => randomInt(2 ** 32) / 2 ** 32)
-  room.deadline = now + TURN_MS
-  room.expires = Infinity
+  room.chat = []
+  room.match = null
+  room.deadline = null
+  room.expires = now + IDLE_MS
   room.drawOffer = null
   for (const player of room.players) {
     if (!player) continue
     player.rematch = false
+    player.preference = null
     player.lastDraw = -Infinity
   }
-  broadcast(room, now)
+}
+
+function startIfReady(room: Room, now: number) {
+  const [a, b] = room.players
+  if (room.match || a.socket?.readyState !== WebSocket.OPEN || b?.socket?.readyState !== WebSocket.OPEN ||
+      !a.preference || !b.preference) return
+  const first: Seat = a.preference === b.preference
+    ? randomInt(2) as Seat
+    : a.preference === 'first' ? 0 : 1
+  room.match = createMatch(first, () => randomInt(2 ** 32) / 2 ** 32)
+  room.deadline = now + TURN_MS
+  room.expires = Infinity
+}
+
+function chat(room: Room, seat: Seat, text: unknown, now: number) {
+  const player = room.players[seat]!
+  const content = typeof text === 'string' ? text.trim().replace(/\r\n?/g, '\n') : ''
+  if (!/[^\s\p{C}\p{M}]/u.test(content) ||
+      /[\p{Cc}\p{Cs}\u202a-\u202e\u2066-\u2069]/u.test(content.replace(/[\n\t]/g, ''))) {
+    return error(player.socket!, '請輸入有效的文字訊息。')
+  }
+  if (Array.from(content).length > 300) return error(player.socket!, '每則訊息最多 300 字。')
+  // The sliding window belongs to the seat, so reconnecting cannot reset it.
+  player.recentChats = player.recentChats.filter(at => now - at < 1000)
+  if (player.recentChats.length >= 2) return error(player.socket!, '每秒最多傳送兩則訊息。')
+  player.recentChats.push(now)
+  const message = { id: (room.chat.at(-1)?.id ?? 0) + 1, seat, text: content, at: now }
+  room.chat.push(message)
+  if (room.chat.length > 100) room.chat.shift()
+  for (const p of room.players) {
+    if (p?.socket) send(p.socket, { type: 'chat', round: room.round, message })
+  }
 }
 
 function finish(room: Room, result: Result, now: number) {
@@ -103,12 +139,12 @@ export function attachRooms(wss: WebSocketServer, clock: () => number = Date.now
   const connections = new WeakMap<WebSocket, { room: Room; seat: Seat }>()
   const waitingForPong = new WeakSet<WebSocket>()
 
-  function dispose(room: Room) {
+  function dispose(room: Room, message = '房間已到期。') {
     rooms.delete(room.code)
     for (const player of room.players) {
       if (!player?.socket) continue
       connections.delete(player.socket)
-      send(player.socket, { type: 'left' })
+      send(player.socket, { type: 'left', message })
     }
   }
 
@@ -119,7 +155,14 @@ export function attachRooms(wss: WebSocketServer, clock: () => number = Date.now
       dispose(room)
       return false
     }
-    if (!room.match || room.deadline === null) return true
+    if (!room.match) {
+      if (room.players.some(p => p?.reconnectUntil != null && now >= p.reconnectUntil)) {
+        dispose(room, '對手未能在期限內重新連線，配對已取消。')
+        return false
+      }
+      return true
+    }
+    if (room.deadline === null) return true
     let cutoff = room.deadline
     let loser = room.match.game.turn
     let reason: Result['reason'] = 'timeout'
@@ -149,17 +192,35 @@ export function attachRooms(wss: WebSocketServer, clock: () => number = Date.now
     player.socket = null
     player.left = leave
     if (!checkTime(room, now)) return
-    if (leave && room.players.every(p => !p || p.left)) return dispose(room)
-    if (!room.match) {
-      room.expires = now + RECONNECT_MS
-    } else if (!room.match.game.result) {
-      if (leave) finish(room, { winner: other(seat), reason: 'resign' }, now)
-      else player.reconnectUntil = now + RECONNECT_MS
+    if (leave) {
+      if (!room.match) return dispose(room, '對手已離開，配對已取消。')
+      if (room.players.every(p => !p || p.left)) return dispose(room)
+      if (!room.match.game.result) finish(room, { winner: other(seat), reason: 'resign' }, now)
+    } else if (!room.match?.game.result) {
+      player.reconnectUntil = now + RECONNECT_MS
     }
     broadcast(room, now)
   }
 
+  function queuedRoom(now: number, exclude?: Room) {
+    for (const candidate of rooms.values()) {
+      if (candidate !== exclude && candidate.mode === 'match' && candidate.players[0].socket?.readyState === WebSocket.OPEN &&
+          !candidate.players[1] && checkTime(candidate, now)) return candidate
+    }
+  }
+
+  function pair(room: Room, guest: Player, now: number) {
+    room.players[1] = guest
+    connections.set(guest.socket!, { room, seat: 1 })
+    beginSelection(room, now)
+    broadcast(room, now, 1)
+  }
+
   function enter(socket: WebSocket, msg: ClientMessage, now: number) {
+    if (msg.type !== 'join' && msg.type !== 'resume' && msg.type !== 'create' && msg.type !== 'match') {
+      return error(socket, '請先建立或加入房間。')
+    }
+    if (msg.version !== PROTOCOL) return error(socket, '遊戲版本已更新，請重新整理頁面再連線。')
     let room: Room | undefined
     if (msg.type === 'join' || msg.type === 'resume') {
       if (typeof msg.code === 'string') room = rooms.get(msg.code.trim().toUpperCase())
@@ -170,34 +231,28 @@ export function attachRooms(wss: WebSocketServer, clock: () => number = Date.now
         if (seat == null || !player || player.left) return error(socket, '無法恢復此座位，請重新加入房間。')
         if (player.socket) {
           connections.delete(player.socket)
-          send(player.socket, { type: 'left' })
+          send(player.socket, { type: 'left', message: '此座位已在其他分頁接回。' })
         }
         player.socket = socket
         player.reconnectUntil = null
-        if (!room.match) room.expires = now + IDLE_MS
+        // A new search might have started while this unpaired player was offline.
+        const waiting = room.mode === 'match' && !room.players[1] ? queuedRoom(now, room) : undefined
+        if (waiting) {
+          rooms.delete(room.code)
+          return pair(waiting, player, now)
+        }
         connections.set(socket, { room, seat })
-        if (room.players.every(p => p?.socket && p.rematch)) return start(room, now)
-        return broadcast(room, now)
+        if (room.players.every(p => p?.socket && p.rematch)) beginSelection(room, now)
+        startIfReady(room, now)
+        return broadcast(room, now, seat)
       }
       if (room.mode !== 'private') return error(socket, '這不是好友房間。')
       if (room.players[1]) return error(socket, '房間已滿。')
-      if (!room.players[0].socket) return error(socket, '房主暫時離線，請稍後再試。')
+      if (room.players[0].socket?.readyState !== WebSocket.OPEN) return error(socket, '房主暫時離線，請稍後再試。')
     } else if (msg.type === 'match') {
-      for (const candidate of rooms.values()) {
-        if (candidate.mode === 'match' && candidate.players[0].socket &&
-            !candidate.players[1] && checkTime(candidate, now)) {
-          room = candidate
-          break
-        }
-      }
-    } else if (msg.type !== 'create') {
-      return error(socket, '請先建立或加入房間。')
+      room = queuedRoom(now)
     }
-    if (room) {
-      room.players[1] = newPlayer(socket, msg.name, 1)
-      connections.set(socket, { room, seat: 1 })
-      return start(room, now)
-    }
+    if (room) return pair(room, newPlayer(socket, msg.name), now)
     if (rooms.size >= 2000) return error(socket, '目前房間已滿，請稍後再試。')
     let code: string
     do {
@@ -205,13 +260,13 @@ export function attachRooms(wss: WebSocketServer, clock: () => number = Date.now
     } while (rooms.has(code))
     room = {
       code, mode: msg.type === 'match' ? 'match' : 'private',
-      players: [newPlayer(socket, msg.name, 0), null], match: null,
-      first: msg.type === 'match' && randomInt(2) === 1 ? 1 : 0,
-      round: 0, deadline: null, drawOffer: null, expires: now + IDLE_MS,
+      players: [newPlayer(socket, msg.name), null], match: null,
+      chat: [], round: 0, deadline: null, drawOffer: null,
+      expires: msg.type === 'match' ? Infinity : now + IDLE_MS,
     }
     rooms.set(code, room)
     connections.set(socket, { room, seat: 0 })
-    broadcast(room, now)
+    broadcast(room, now, 0)
   }
 
   function handle(socket: WebSocket, msg: ClientMessage, now: number) {
@@ -222,14 +277,25 @@ export function attachRooms(wss: WebSocketServer, clock: () => number = Date.now
     if (!checkTime(room, now)) return
     const player = room.players[seat]!
     const opponent = room.players[other(seat)]
-    if (!room.match || !opponent) return error(socket, '正在等待對手加入。')
+    if (!opponent) return error(socket, '正在等待對手加入。')
+    if (msg.type === 'chat' || msg.type === 'order') {
+      if (msg.round !== room.round) return error(socket, '局次已變更，請重新確認。')
+      if (opponent.left) return error(socket, '對手已離開房間。')
+      if (msg.type === 'chat') return chat(room, seat, msg.text, now)
+      if (room.match || player.preference) return error(socket, '本局的先後手選擇已鎖定。')
+      if (msg.preference !== 'first' && msg.preference !== 'second') return error(socket, '請選擇先手或後手。')
+      player.preference = msg.preference
+      startIfReady(room, now)
+      return broadcast(room, now)
+    }
+    if (!room.match) return error(socket, '請等候雙方確認先後手。')
     const { game } = room.match
     if (game.result) {
       if (msg.type !== 'rematch') return error(socket, '本局已結束。')
       if (opponent.left) return error(socket, '對手已離開房間。')
       if (player.rematch) return
       player.rematch = true
-      if (opponent.rematch && opponent.socket) return start(room, now)
+      if (opponent.rematch && opponent.socket) beginSelection(room, now)
       return broadcast(room, now)
     }
     switch (msg.type) {

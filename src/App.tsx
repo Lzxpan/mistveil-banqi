@@ -4,11 +4,12 @@ import {
   RotateCcw, ScrollText, Settings as Gear, Swords, Undo2, Users, Volume2, VolumeX,
 } from 'lucide-react'
 import { isPiece, skillTargets, targets, type Action, type Seat, type Skill } from './game/rules.ts'
-import { formatMove, levels, opposite, skillIds, spells, useComputer, useSaved, useStats } from './game/table.ts'
+import { formatMove, levels, opposite, readValue, skillIds, spells, useComputer, useSaved, useStats } from './game/table.ts'
 import type { Difficulty } from './game/ai.ts'
 import { playSound, setAudio, unlockAudio } from './audio.ts'
 import { useRoom } from './useRoom.ts'
 import { Board, Jewel } from './ui/Board.tsx'
+import { Chat, ChatButton, Opening } from './ui/Online.tsx'
 import { defaults, HistoryPanel, Lobby, Modal, resultText, Rules, Settings, SpellIcon } from './ui/Panels.tsx'
 
 type Panel = 'rules' | 'prefs' | 'lobby' | 'difficulty' | 'history' | 'restart' | 'resign' | 'leave' | 'end' | 'draw'
@@ -17,7 +18,6 @@ const titles: Record<Panel, string> = {
   history: '對局棋譜', restart: '重新開局', resign: '認輸', leave: '離開房間', end: '對局結束', draw: '對手提和',
 }
 const levelInfo = { easy: '熟悉翻棋與棋術', normal: '兼顧吃子與奪印', hard: '預判攻防，步步爭印' }
-const invitation = new URLSearchParams(location.search).get('room')?.trim().toUpperCase().slice(0, 6) ?? ''
 
 function Timer({ until, offset }: { until: number, offset: number }) {
   const read = () => Math.max(0, Math.ceil((until - (Date.now() + offset)) / 1000))
@@ -35,6 +35,7 @@ const sparks = Array.from({ length: 35 }, (_, i) => ({
 } as CSSProperties))
 
 export default function App() {
+  const invitation = new URLSearchParams(location.search).get('room')?.trim().toUpperCase().slice(0, 6) ?? ''
   const [notice, setNotice] = useState('')
   const noticeTimer = useRef(0)
   const notify = useCallback((message: string) => {
@@ -51,8 +52,20 @@ export default function App() {
   const [skill, cast] = useState<Skill | null>(null)
   const [hint, setHint] = useState<Skill | null>(null)
   const online = !!room?.game
+  const paired = !!room && room.round > 0
+  const choosing = paired && !online
+  const [chatVisible, showChat] = useState(false)
+  const [readThrough, markRead] = useState(0)
+  const newest = room?.chat?.at(-1)?.id ?? 0
+  const unread = room?.chat?.filter(m => m.seat !== room.seat && m.id > readThrough).length ?? 0
+  const chatButton = <ChatButton unread={unread} open={() => showChat(true)}/>
+  useEffect(() => {
+    showChat(false)
+    markRead(0)
+  }, [room?.code, room?.round])
+  useEffect(() => { if (chatVisible) markRead(newest) }, [chatVisible, newest])
   const cpu = useComputer(!room && !panel && !connecting, level)
-  const seat = room?.seat ?? 0
+  const seat = online ? room!.seat : 0
   const rival = opposite(seat)
   const game = room?.game ?? cpu.game
   const { board, history, sides, scores, result } = game
@@ -85,22 +98,26 @@ export default function App() {
   }, [])
   useEffect(() => { setAudio(prefs.sound, prefs.music) }, [prefs])
   useEffect(() => {
-    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape' && !panel) cancel() }
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape' && !panel && !chatVisible) cancel() }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [panel])
+  }, [panel, chatVisible])
   useEffect(() => {
-    if (online) {
+    showChat(false)
+    if (choosing) {
+      setPanel('lobby')
+      if (invitation) window.history.replaceState(null, '', location.pathname)
+    } else if (online) {
       setPanel(null)
       if (invitation) window.history.replaceState(null, '', location.pathname)
       if (!history.length) playSound('start')
-    } else if (returningToSolo) {
+    } else if (returningToSolo && panel !== 'lobby') {
       // A room may expire while a confirmation dialog is still open.
       setPanel(null)
     }
-  }, [online, id])
+  }, [online, id, choosing])
   useEffect(() => {
-    if (room?.drawOffer === rival && online) setPanel('draw')
+    if (room?.drawOffer === rival && online) { showChat(false); setPanel('draw') }
     else setPanel(p => p === 'draw' ? null : p)
   }, [room?.drawOffer, rival, online])
   useEffect(() => {
@@ -120,6 +137,7 @@ export default function App() {
     lastSummary.current = id
     cancel()
     const timer = window.setTimeout(() => {
+      showChat(false)
       setPanel('end')
       playSound(result.winner == null ? 'draw' : result.winner === seat ? 'win' : 'lose')
     }, prefs.motion ? 650 : 60)
@@ -222,6 +240,11 @@ export default function App() {
     leave()
     setPanel(null)
   }
+  function matchAgain() {
+    leave()
+    setPanel('lobby')
+    send({ type: 'match', name: readValue('nickname', '') })
+  }
   function confirm() {
     if (panel === 'restart') return restart()
     if (panel === 'leave') {
@@ -234,7 +257,9 @@ export default function App() {
   }
   function renderPanel() {
     switch (panel) {
-      case 'lobby': return <Lobby net={net} invite={invitation} cancel={close}/>
+      case 'lobby': return choosing && room
+        ? <Opening key={room.code + room.round} net={{ ...net, room }} chat={chatButton} exit={leave}/>
+        : <Lobby net={net} invite={invitation}/>
       case 'rules': return <Rules/>
       case 'prefs': return <Settings prefs={prefs} update={setPrefs} stats={stats}/>
       case 'history': return <HistoryPanel game={game} seat={seat}/>
@@ -248,8 +273,11 @@ export default function App() {
       case 'end': return result && <div className="center">
         <p>{resultText(result, seat)} · 共 {history.length} 手</p>
         <h3>我方 {scores[seat]}　<Jewel lit/>　{scores[rival]} 對手</h3>
-        {online && <p>{opponent?.left ? '對手已離開房間' : me?.rematch ? '等待對手同意再戰' : opponent?.rematch ? '對手邀你再戰一局' : '再戰將交換先手'}</p>}
+        {online && <p>{opponent?.left ? '對手已離開房間' : me?.rematch ? '等待對手同意再戰' : opponent?.rematch ? '對手邀你再戰一局' : '再戰將重新選擇先後手'}</p>}
         <button className="primary" onClick={restart} disabled={opponent?.left || me?.rematch}><Swords/>再戰一局</button>
+        {online && <div className="buttons">{chatButton}
+          {room?.mode === 'match' && <button className="secondary" onClick={matchAgain}>重新配對</button>}
+        </div>}
         <div className="buttons"><button className="secondary" onClick={() => setPanel('history')}>回看棋譜</button>
           <button className="secondary" onClick={online ? exitRoom : close}>{online ? '離開房間' : '查看盤面'}</button></div>
       </div>
@@ -264,7 +292,7 @@ export default function App() {
   return <div className={'app' + (!prefs.motion ? ' still' : '')}>
     <div className="landscape" aria-hidden="true">{prefs.motion && sparks.map((style, i) => <i key={i} style={style}/>)}</div>
     <header>
-      <h1><img src="/art/title.webp" alt="霧隱暗棋"/><span aria-hidden="true">弈</span></h1>
+      <h1><img src={import.meta.env.BASE_URL + 'art/title.webp'} alt="霧隱暗棋"/><span aria-hidden="true">弈</span></h1>
       <nav aria-label="對戰模式">
         <button aria-pressed={!online && panel !== 'lobby'} onClick={online ? exitRoom : () => setPanel('difficulty')}><Swords/>電腦對戰</button>
         <button aria-pressed={online || panel === 'lobby'} onClick={() => setPanel(online ? (result ? 'end' : 'leave') : 'lobby')}><Users/>線上對戰</button>
@@ -308,16 +336,20 @@ export default function App() {
         </div>
       </section>
       {online && <div className="network">
-        <span>{room!.mode === 'private' ? '房號 ' + room!.code : '隨機配對'}　·　第 {room!.round} 局</span>
+        <span>{room!.mode === 'private' ? '房號 ' + room!.code : '快速配對'} · 第 {room!.round} 局</span>
         {room!.deadline && <Timer until={room!.deadline} offset={clockOffset}/>}
         {opponent?.reconnectUntil ? <span>對手斷線 <Timer until={opponent.reconnectUntil} offset={clockOffset}/></span> :
           <span>對手棋術 {3 - game.used[rival].length} / 3</span>}
+        {!panel && chatButton}
       </div>}
       <button className="goal" onClick={() => setPanel('rules')}><Jewel lit/><span>走入亮格奪印，集滿 <b>3 枚靈印</b> 或吃光敵棋即勝</span><CircleHelp/></button>
     </main>
-    {panel && <Modal title={panel === 'end' ? conclusion : titles[panel]} close={close} wide={panel === 'history' || panel === 'rules'} notice={notice}>
+    {panel && <Modal title={choosing ? '決定先手' : panel === 'end' ? conclusion : titles[panel]} close={close} wide={panel === 'history' || panel === 'rules'} notice={chatVisible ? '' : notice}>
       {renderPanel()}
     </Modal>}
-    {!!notice && !panel && <div className="toast" role="status">{notice}</div>}
+    {chatVisible && paired && room && <Modal title="與對手聊天" close={() => showChat(false)} notice={notice}>
+      <Chat net={{ ...net, room }} timer={room.deadline && <Timer until={room.deadline} offset={clockOffset}/>}/>
+    </Modal>}
+    {!!notice && !panel && !chatVisible && <div className="toast" role="status">{notice}</div>}
   </div>
 }

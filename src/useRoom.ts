@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import type { ClientMessage, RoomState, ServerMessage } from './protocol.ts'
+import { PROTOCOL, type ClientMessage, type RoomState, type ServerMessage } from './protocol.ts'
 
 type Entry = Extract<ClientMessage, { type: 'create' | 'match' | 'join' | 'resume' }>
 type Resume = Extract<Entry, { type: 'resume' }>
 type Commands = { send: (message: ClientMessage) => void; leave: () => void }
 
 const SESSION_KEY = 'mist-banqi.room.v1'
+const remote = import.meta.env.VITE_GAME_ORIGIN
 const idle = { room: null as RoomState | null, connecting: false, reconnecting: false, clockOffset: 0 }
 
 function readSession(): Resume | null {
@@ -83,11 +84,11 @@ export function useRoom(notify: (text: string) => void) {
       if (active && session && !socket) connect(session)
     }
 
-    function connect(entry: Entry) {
+    function connect(entry: Entry, started = performance.now()) {
       window.clearTimeout(timer)
       setView(prev => ({ ...prev, connecting: !prev.room, reconnecting: entry.type === 'resume' }))
-      const url = new URL('/ws', window.location.href)
-      url.protocol = location.protocol === 'https:' ? 'wss:' : 'ws:'
+      const url = new URL('/ws', remote || window.location.href)
+      url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:'
       let ws: WebSocket
       try {
         ws = new WebSocket(url)
@@ -97,21 +98,31 @@ export function useRoom(notify: (text: string) => void) {
         return
       }
       socket = ws
+      let opened = false
+      function lost() {
+        if (socket !== ws) return
+        // An idle server may respond to the first upgrade with a wake-up
+        // page. Retry only before an entry request could have been delivered.
+        if (!opened && !session && remote && performance.now() - started < 30_000) {
+          disconnect()
+          void fetch(remote, { method: 'HEAD', mode: 'no-cors', credentials: 'omit', cache: 'no-store' }).catch(() => {})
+          timer = window.setTimeout(() => connect(entry, started), 2000)
+        } else retry()
+      }
       timer = window.setTimeout(() => {
-        if (socket === ws && !ready) retry()
+        if (!ready) lost()
       }, 8000)
       ws.onopen = () => {
-        if (socket === ws) ws.send(JSON.stringify(entry))
+        opened = true
+        if (socket === ws) ws.send(JSON.stringify({ ...entry, version: PROTOCOL }))
       }
-      ws.onclose = ws.onerror = () => {
-        if (socket === ws) retry()
-      }
+      ws.onclose = ws.onerror = lost
       ws.onmessage = event => {
         if (socket !== ws) return
         let msg: ServerMessage
         try {
           msg = JSON.parse(event.data)
-          if (!msg || !['left', 'error', 'state'].includes(msg.type)) throw new Error('Unknown message')
+          if (!msg || !['left', 'error', 'state', 'chat'].includes(msg.type)) throw new Error('Unknown message')
         } catch {
           reset()
           alertPlayer('對戰伺服器回應異常，請重新連線。')
@@ -119,10 +130,16 @@ export function useRoom(notify: (text: string) => void) {
         }
         if (msg.type === 'left') {
           reset()
-          alertPlayer('房間已到期，或此座位已在其他分頁接回。')
+          alertPlayer(msg.message || '房間已到期，或此座位已在其他分頁接回。')
         } else if (msg.type === 'error') {
           if (!ready) reset()
           alertPlayer(msg.message)
+        } else if (msg.type === 'chat') {
+          setView(prev => {
+            const room = prev.room
+            if (!room || room.round !== msg.round || (room.chat?.at(-1)?.id ?? -1) >= msg.message.id) return prev
+            return { ...prev, room: { ...room, chat: [...(room.chat ?? []), msg.message].slice(-100) } }
+          })
         } else if (msg.type === 'state') {
           window.clearTimeout(timer)
           ready = true
@@ -131,7 +148,12 @@ export function useRoom(notify: (text: string) => void) {
             session = { type: 'resume', code: msg.code, token: msg.token }
             saveSession(session)
           }
-          setView({ room: msg, connecting: false, reconnecting: false, clockOffset: msg.now - Date.now() })
+          const clockOffset = msg.now - Date.now()
+          setView(prev => {
+            const sameRound = prev.room?.code === msg.code && prev.room.round === msg.round
+            const chat = msg.chat ?? (sameRound ? prev.room?.chat : []) ?? []
+            return { room: { ...msg, chat }, connecting: false, reconnecting: false, clockOffset }
+          })
         }
       }
     }

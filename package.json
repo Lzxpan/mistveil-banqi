@@ -9,6 +9,7 @@
   "scripts": {
     "dev": "tsx server/index.ts --dev",
     "build": "tsc --noEmit && vite build",
+    "build:pages": "tsc --noEmit && vite build --mode pages --base=/mistveil-banqi/ --outDir=dist-pages",
     "start": "node server/index.ts",
     "test": "node --import tsx --test tests/*.test.ts",
     "test:ui": "node tests/browser.mjs",

@@ -7,6 +7,7 @@ import { attachRooms } from './rooms.ts'
 
 const port = Number(process.env.PORT || 3000)
 const publicOrigin = process.env.PUBLIC_ORIGIN ? new URL(process.env.PUBLIC_ORIGIN).origin : null
+const pagesOrigin = process.env.PAGES_ORIGIN ? new URL(process.env.PAGES_ORIGIN).origin : null
 const dev = process.argv.includes('--dev')
 const root = fileURLToPath(new URL('../dist/', import.meta.url))
 const media: Record<string, string> = {
@@ -21,8 +22,9 @@ server.on('upgrade', (req, socket, head) => {
   if (dev && req.headers['sec-websocket-protocol'] === 'vite-hmr') return
   const origin = req.headers.origin
   const host = req.headers.host
-  const sameSite = !origin || origin === publicOrigin || origin === 'https://' + host || origin === 'http://' + host
-  if (req.url !== '/ws' || !host || !sameSite) {
+  const allowed = !origin || origin === publicOrigin || origin === pagesOrigin ||
+    origin === 'https://' + host || origin === 'http://' + host
+  if (req.url !== '/ws' || !host || !allowed) {
     socket.end('HTTP/1.1 403 Forbidden\r\n\r\n')
     return
   }

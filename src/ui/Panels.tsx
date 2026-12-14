@@ -4,6 +4,7 @@ import { glyph, PATHS, RANKS, type Game, type Result, type Seat, type Side, type
 import { formatMove, opposite, position, replay, skillIds, spells, useSaved, type Totals } from '../game/table.ts'
 import { type useRoom } from '../useRoom.ts'
 import { Board, Jewel } from './Board.tsx'
+import { SearchStatus } from './Online.tsx'
 
 type Network = ReturnType<typeof useRoom>
 
@@ -20,7 +21,7 @@ export function Modal({ title, children, close, wide, notice }: {
     onClick={e => { if (e.target === el.current) close() }}
     aria-label={title} className={wide ? 'wide' : ''}>
     <section className="panel">
-      <button className="icon close" aria-label="關閉" onClick={close}><X/></button>
+      <button className="icon close" aria-label={title === '與對手聊天' ? '關閉聊天' : '關閉'} onClick={close}><X/></button>
       <h2 className="ornament">{title}</h2>
       {children}
       {notice && <div className="toast" role="status">{notice}</div>}
@@ -64,7 +65,8 @@ export function Rules() {
         <h3>電腦對戰</h3>
         <p>你先手，不限時間。點選電腦名稱旁的難度即可調整。悔棋會撤回你最近一手和電腦的回應。棋局自動存在這個瀏覽器。</p>
         <h3>線上對戰</h3>
-        <p>建立房間後把房號或連結交給棋友，對方加入即開局。也能選擇隨機配對，等待同一伺服器上的玩家。好友房由房主先手，配對隨機決定，再戰時交換先手。</p>
+        <p>快速配對會尋找同版本的對手。要和指定朋友下棋，請建立好友房，分享房號或邀請連結。</p>
+        <p>每局開始前各自確認先手或後手。若選擇相同，由伺服器抽籤決定。選序、對局到結算都能聊天，聊天時不會暫停倒數。再戰會清空聊天並重新選序。</p>
         <p>每手限時 60 秒，逾時判負。暫時離線有 30 秒可接回，行棋倒數仍會繼續。主動離房視為認輸。對方提和時繼續落子即為婉拒。</p>
         <h3>操作提示</h3>
         <p>點己子可查看合法落點。再點同一子或按 Esc 取消。用方向鍵移動焦點，按 Enter 落子。棋譜可查看吃子、棋術與每一手的盤面。</p>
@@ -115,7 +117,7 @@ export function HistoryPanel({ game, seat }: { game: Game, seat: Seat }) {
   </>
 }
 
-export function Lobby({ net, invite, cancel }: { net: Network, invite: string, cancel: () => void }) {
+export function Lobby({ net, invite }: { net: Network, invite: string }) {
   const [name, setName] = useSaved('nickname', '')
   const [code, setCode] = useState(invite)
   const [copied, setCopied] = useState('')
@@ -126,35 +128,33 @@ export function Lobby({ net, invite, cancel }: { net: Network, invite: string, c
       setCopied(value)
     } catch { window.prompt('請複製下方內容', value) }
   }
-  const url = location.origin + '/?room=' + room?.code
+  const url = location.origin + location.pathname + '?room=' + room?.code
   if (location.protocol === 'file:') return <div className="center">
     <h3>目前使用單機版</h3>
     <p>雙人對戰需要同一台遊戲伺服器。若朋友已經開房，請直接開啟對方提供的邀請連結。</p>
-    <p>自己開房時，請解壓縮完整版，在專案目錄以 Node.js 24 執行 <code>npm start</code>，再進入伺服器建立房間。</p>
-    <a className="primary" href="http://localhost:3000/">前往本機伺服器</a>
+    <a className="primary" href="https://lzxpan.github.io/mistveil-banqi/">前往線上版</a>
   </div>
   if (connecting || reconnecting || room) return <div className="wait center">
     <LoaderCircle className="spinner"/>
-    <h3>{reconnecting ? '正在重新連線' : connecting ? '正在連線' : room?.mode === 'private' ? '等待棋友加入' : '正在搜尋對手'}</h3>
+    {reconnecting || connecting || !room ? <h3>{reconnecting ? '正在重新連線' : '正在連線'}</h3> : <SearchStatus mode={room.mode}/>}
     {room?.mode === 'private' && <>
-      <p>分享房號或邀請連結，棋友加入後立即開局。</p>
+      <p>分享房號或邀請連結，棋友加入後即可選序。</p>
       <button className="code" onClick={() => share(room.code)}>{room.code}{copied === room.code ? <Check/> : <Copy/>}</button>
       <button className="primary" onClick={() => share(url)}>{copied === url ? <><Check/>已複製連結</> : <><Link2/>複製邀請連結</>}</button>
       {location.hostname.endsWith('.preview.chatgpt.site') && <p className="minor">這是私人預覽，受邀者也需要有此站的存取權。</p>}
     </>}
-    {room?.mode === 'match' && <p>正在等候同一伺服器上的另一位玩家。</p>}
-    <button className="secondary" onClick={cancel}>取消等候</button>
+    <button className="secondary" onClick={net.leave}>{room?.mode === 'match' ? '取消配對' : '取消等候'}</button>
   </div>
   return <div className="lobby">
     <label>你的暱稱<input value={name} maxLength={12} placeholder="棋友（選填）" autoComplete="nickname" onChange={e => setName(e.target.value)}/></label>
-    <button className="primary" onClick={() => send({ type: 'create', name })}><Users/>建立好友房</button>
+    <button className="primary" onClick={() => send({ type: 'match', name })}><Swords/>快速配對</button>
+    <div className="divide">或邀請好友</div>
+    <button className="secondary" onClick={() => send({ type: 'create', name })}><Users/>建立好友房</button>
     <form onSubmit={e => { e.preventDefault(); send({ type: 'join', name, code }) }}>
       <input aria-label="房號" placeholder="輸入 6 碼房號" maxLength={6} autoComplete="off" value={code} onChange={e => setCode(e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, ''))}/>
-      <button className="secondary" disabled={code.length !== 6} type="submit">加入房間</button>
+      <button className={code.length === 6 ? 'primary' : 'secondary'} disabled={code.length !== 6} type="submit">加入房間</button>
     </form>
-    <div className="divide">或</div>
-    <button className="secondary" onClick={() => send({ type: 'match', name })}><Swords/>隨機配對</button>
-    <p className="center minor">每手 60 秒，雙方到齊即開局。<br/>電腦對戰進度會自動保留。</p>
+    <p className="center minor">雙方確認先後手後開局，每手 60 秒。<br/>配對成功即可與對手聊天。</p>
   </div>
 }
 
