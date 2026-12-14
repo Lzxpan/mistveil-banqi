@@ -3,5 +3,9 @@ import App from './App.tsx'
 import './table.css'
 import './interface.css'
 import './ui/variants.css'
+import './ui/jade.css'
+import './ui/dawn.css'
+import './ui/mobile.css'
+import './ui/mobile-dialogs.css'
 
 createRoot(document.getElementById('root')!).render(<App />)

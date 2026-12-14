@@ -69,6 +69,14 @@ export function Chat({ net, timer }: { net: Connected, timer: ReactNode }) {
     const el = log.current!
     if (follow.current || newest?.seat === room.seat) el.scrollTop = el.scrollHeight
   }, [newest?.id, room.seat])
+  useEffect(() => {
+    const el = log.current!
+    const observer = new ResizeObserver(() => {
+      if (follow.current) el.scrollTop = el.scrollHeight
+    })
+    observer.observe(el)
+    return () => observer.disconnect()
+  }, [])
 
   function submit() {
     const text = draft.trim()

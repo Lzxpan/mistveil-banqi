@@ -19,15 +19,40 @@ export function Modal({ title, children, close, wide, notice }: {
   const el = useRef<HTMLDialogElement>(null)
   useEffect(() => {
     const current = el.current!
+    const viewport = window.visualViewport
+    // A software keyboard can pan and shrink the visual viewport without
+    // resizing the layout viewport. Keep the same dialog and focused field.
+    function syncViewport() {
+      if (!viewport || viewport.scale > 1.01) return // Allow pinch zoom without chasing the viewport.
+      current.style.setProperty('--view-height', viewport.height + 'px')
+      current.style.setProperty('--view-top', viewport.offsetTop + 'px')
+      const field = document.activeElement
+      if (field instanceof HTMLInputElement && field.closest('.lobby') && current.contains(field)) {
+        const rect = field.getBoundingClientRect()
+        const box = current.getBoundingClientRect()
+        if (rect.bottom > box.bottom - 10) current.scrollTop += rect.bottom - box.bottom + 10
+        else if (rect.top < box.top + 56) current.scrollTop -= box.top + 56 - rect.top
+      }
+    }
+    syncViewport()
     current.showModal()
-    return () => current.close()
+    viewport?.addEventListener('resize', syncViewport)
+    viewport?.addEventListener('scroll', syncViewport)
+    return () => {
+      viewport?.removeEventListener('resize', syncViewport)
+      viewport?.removeEventListener('scroll', syncViewport)
+      current.close()
+    }
   }, [])
+  useEffect(() => { el.current!.scrollTop = 0 }, [title])
   return <dialog ref={el} onCancel={e => { e.preventDefault(); close?.() }}
     onClick={e => { if (e.target === el.current) close?.() }}
     aria-label={title} className={wide ? 'wide' : ''}>
     <section className="panel">
-      {close && <button className="icon close" aria-label={title === '與對手聊天' ? '關閉聊天' : '關閉'} onClick={close}><X/></button>}
-      <h2 className="ornament">{title}</h2>
+      <div className="panel-heading">
+        {close && <button className="icon close" aria-label={title === '與對手聊天' ? '關閉聊天' : '關閉'} onClick={close}><X/></button>}
+        <h2 className="ornament">{title}</h2>
+      </div>
       {children}
       {notice && <div className="toast" role="status">{notice}</div>}
     </section>
@@ -106,31 +131,35 @@ export function Settings({ prefs, update, stats, classicStats, variant }: {
       <span>{prefs[key]}%</span>
     </label>
   return <div className="settings">
-    {toggle('sound')}
-    {volume('sfxLevel', '音效音量')}
-    {toggle('music')}
-    <label className="track">配樂曲目
-      <select aria-label="配樂曲目" value={prefs.track} onChange={e => update({ ...prefs, track: e.target.value as Track, music: true })}>
-        {Object.entries(tracks).map(([key, title]) => <option key={key} value={key}>{title}</option>)}
-      </select>
-    </label>
-    {volume('musicLevel', '配樂音量')}
-    <p className="ensemble">古琴、古箏、琵琶、揚琴、洞簫、笛子、二胡、笙、堂鼓與木魚合奏</p>
-    {toggle('hints')}
-    {toggle('motion')}
-    <h3>本機戰績</h3>
-    <VariantPicker value={group} change={setGroup} label="戰績玩法"/>
-    {(['easy', 'normal', 'hard', 'legacy', 'online'] as const).map(k => {
-      if (k === 'legacy' && group === 'classic') return null
-      const { win, lose, draw } = (group === 'classic' ? classicStats : stats)[k]
-      const total = win + lose + draw
-      const label = k === 'online' ? '線上對戰' : k === 'legacy' ? '未分級' : levels[k]
-      return <p key={k} className="stats" data-category={k}>
-        <span>{label}</span><b>{win} 勝</b><span>{lose} 敗</span><span>{draw} 和</span>
-        <span>{total ? Math.round(win / total * 100) + '%' : '—'}</span>
-      </p>
-    })}
-    <p className="minor">勝率以勝局除以總局數，包含和局。舊版電腦戰績列為未分級，練習局不列入。</p>
+    <div>
+      {toggle('sound')}
+      {volume('sfxLevel', '音效音量')}
+      {toggle('music')}
+      <label className="track">配樂曲目
+        <select aria-label="配樂曲目" value={prefs.track} onChange={e => update({ ...prefs, track: e.target.value as Track, music: true })}>
+          {Object.entries(tracks).map(([key, title]) => <option key={key} value={key}>{title}</option>)}
+        </select>
+      </label>
+      {volume('musicLevel', '配樂音量')}
+      <p className="ensemble">古琴、古箏、琵琶、揚琴、洞簫、笛子、二胡、笙、堂鼓與木魚合奏</p>
+      {toggle('hints')}
+      {toggle('motion')}
+    </div>
+    <div>
+      <h3>本機戰績</h3>
+      <VariantPicker value={group} change={setGroup} label="戰績玩法"/>
+      {(['easy', 'normal', 'hard', 'legacy', 'online'] as const).map(k => {
+        if (k === 'legacy' && group === 'classic') return null
+        const { win, lose, draw } = (group === 'classic' ? classicStats : stats)[k]
+        const total = win + lose + draw
+        const label = k === 'online' ? '線上對戰' : k === 'legacy' ? '未分級' : levels[k]
+        return <p key={k} className="stats" data-category={k}>
+          <span>{label}</span><b>{win} 勝</b><span>{lose} 敗</span><span>{draw} 和</span>
+          <span>{total ? Math.round(win / total * 100) + '%' : '—'}</span>
+        </p>
+      })}
+      <p className="minor">勝率以勝局除以總局數，包含和局。舊版電腦戰績列為未分級，練習局不列入。</p>
+    </div>
   </div>
 }
 
@@ -156,7 +185,7 @@ export function HistoryPanel({ game, seat, dice, label }: {
     </div>
     {dice ? <DiceSummary dice={dice} seat={seat}/> :
       <p className="center">{(game.history[0]?.seat ?? game.turn) === seat ? '我方先手' : '對手先手'}</p>}
-    <Board game={board} mini/>
+    <div className="replay-board"><Board game={board} mini/></div>
     <div className="replay-controls">
       <button aria-label="回到開局" disabled={!ply} onClick={() => set(0)}><ChevronsLeft/></button>
       <button aria-label="上一步" disabled={!ply} onClick={() => set(ply - 1)}><ChevronLeft/></button>

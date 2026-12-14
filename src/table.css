@@ -28,10 +28,6 @@ button svg { flex-shrink:0 }
 }
 .landscape {
   position:fixed; inset:0; z-index:-1; pointer-events:none;
-  background:
-    linear-gradient(to bottom,#03131d 1%,#051a25d4 5%,#0318251c 17%,#04192408 34%,#030f1621 59%,#021018ad 91%,#020e15df),
-    radial-gradient(ellipse 44% 60%,#041820d6 50%,#03122211 110%),
-    url('/art/valley.webp') center bottom/100% 96% no-repeat,#061d29;
 }
 .landscape i { position:absolute; width:3px; height:3px; border-radius:50%; background:#ffe8a1; box-shadow:0 0 5px 1px #ffb422,0 0 12px 1px #ff9a12; animation:drift ease-in-out infinite; opacity:0 }
 .landscape i:nth-child(3n){ width:1.5px; height:1.5px }
@@ -117,7 +113,7 @@ main { display:flex; flex:1; flex-direction:column; align-items:center; justify-
 .prompt { font-size:clamp(14px,1.7cqw,20px); line-height:1.6; color:#f3f2e8; margin-top:.55cqw; letter-spacing:.05em; white-space:nowrap }
 .actions { display:flex; align-items:center; justify-self:end; gap:1.15cqw }
 .actions button {
-  min-width:8.9cqw; height:4.3cqw; min-height:36px; padding:0 .82em; border:1px solid #c7c5a88a; border-radius:6px; background:#061b27aa;
+  white-space:nowrap; min-width:8.9cqw; height:4.3cqw; min-height:36px; padding:0 .62em; border:1px solid #c7c5a88a; border-radius:6px; background:#061b27aa;
   font:600 clamp(14px,1.65cqw,19px) var(--serif); color:#f8e9c8; letter-spacing:.075em; gap:.47em; box-shadow:inset 0 0 8px #fff1bc09;
 }
 .actions button:disabled { opacity:.55 }
@@ -193,21 +189,8 @@ main { display:flex; flex:1; flex-direction:column; align-items:center; justify-
   display:flex; justify-content:center; align-items:center; width:100%; height:100%;
   border-radius:100%; position:absolute; inset:0; overflow:hidden;
 }
-.token.back {
-  background:#073d38 url('/art/jade.webp') center/103.5% 103.5%;
-  filter:saturate(.74);
-  box-shadow:inset 0 0 .24cqw #07110dbf,0 .17cqw .04cqw #10342d,0 .27cqw .04cqw #94682c,
-    0 .55cqw .05cqw #082a25, 0 .71cqw .09cqw #081916, .1cqw .92cqw .56cqw #1f0e07af, .17cqw 1.04cqw .8cqw #2a100859;
-}
-.token.face {
-  background:linear-gradient(155deg,#fff5d1f5,#f0c88cf2),url('/art/wood.webp') center/cover;
-  font:6.26cqw/1 var(--brush); text-shadow:0 .12cqw 0 #fffad6;
-  -webkit-text-stroke:.12cqw;
-  box-shadow:inset .12cqw .2cqw .12cqw #fffae5, inset -.2cqw -.2cqw .4cqw #9a5b28, 0 .16cqw 0 #d5a15f,0 .35cqw .04cqw #8b4c21,0 .54cqw 0 #ca9150,0 .69cqw .15cqw #77431d,.1cqw .94cqw .53cqw #1b0902b0;
-}
 .red { color:#ae241b }
 .black { color:#14272b }
-.face::after { content:''; position:absolute; inset:8%; border-radius:50%; border:.23cqw solid currentColor; opacity:.93; box-shadow:0 0 0 .18cqw #f2cd95,0 0 0 .25cqw currentColor,inset 0 0 .36cqw #50280855 }
 .seal-frame {
   position:absolute; inset:.13cqw; pointer-events:none;
   background:#1eaaa570; box-shadow:inset 0 0 1.25cqw .3cqw #02ffe5ba, inset 0 0 0 .18cqw #c5fff7;
@@ -232,11 +215,7 @@ main { display:flex; flex:1; flex-direction:column; align-items:center; justify-
 .square.available::before { box-shadow:inset 0 0 1.6cqw .5cqw #ffff96c4,inset 0 0 0 .25cqw #fff895 }
 .square.available.open::before { box-shadow:inset 0 0 1.5cqw .45cqw #ff5e39, inset 0 0 0 .24cqw #fff3ae }
 .square.latest { z-index:2 }
-.flipping { animation:flip .48s cubic-bezier(.16,.8,.39,1) }
-.flipping::before { content:''; position:absolute; inset:0; background:url('/art/jade.webp') center/104%; border-radius:50%; z-index:2; animation:reveal .48s cubic-bezier(.16,.8,.39,1) forwards }
 .moving { animation:slide .38s cubic-bezier(.22,.68,.31,1) }
-@keyframes flip { 0% { transform:perspective(48cqw) translateY(-4%) rotateY(180deg) } 50% { transform:perspective(48cqw) translateY(-11%) rotateY(90deg) scale(1.12) } 100% { transform:translateY(-3.5%) } }
-@keyframes reveal { 0%,48% { opacity:1 } 50%,100% { opacity:0; visibility:hidden } }
 @keyframes slide { 0% { transform:translate(calc(var(--dx)*121.95%), calc(var(--dy)*121.95% - 3.5%)) } 90% { transform:translateY(-7%) scale(1.05) } }
 .claim { position:absolute; z-index:10; color:#e0fff9; text-shadow:0 0 .55cqw #00bf91,0 .1cqw .4cqw #001c15; font:700 3.6cqw var(--serif); animation:claim 1.35s forwards; pointer-events:none }
 @keyframes claim { 0%,22% { opacity:0 } 45% { opacity:1; transform:translateY(-80%) scale(1.2) } 100% { opacity:0; transform:translateY(-140%) } }
@@ -250,8 +229,6 @@ main { display:flex; flex:1; flex-direction:column; align-items:center; justify-
 .app:has(.network) .table { width:min(69vw,102svh,1180px) }
 @media(max-aspect-ratio: 7/5) {
   .table, .app:has(.network) .table { width:min(85vw,105svh,1160px) }
-  .landscape { background-size:100% 100%,100% 100%,112% 88% }
-  .landscape::before { content:''; position:absolute; inset:0; background:linear-gradient(#041928ee 6%,#041a25 12%,transparent 26%) }
 }
 @media(max-width:1060px) {
   .tools { gap:1em }
@@ -274,8 +251,6 @@ main { display:flex; flex:1; flex-direction:column; align-items:center; justify-
 }
 @media(max-aspect-ratio:1/1) {
   .table, .app:has(.network) .table { width:94vw; max-width:1000px }
-  .landscape { background-size:100% 100%,100% 100%,cover; background-position:center,center,19% center }
-  .landscape::before { background:#00192236 }
   .top { margin-bottom:3cqw }
   .bottom { margin-top:4cqw }
 }
@@ -292,8 +267,6 @@ main { display:flex; flex:1; flex-direction:column; align-items:center; justify-
   nav button { font-size:16px; flex:1; padding:0 5px }
   nav button[aria-pressed=true]::after { width:100%; left:0 }
   main { padding:clamp(14px,3.2vh,40px) 0 max(17px,env(safe-area-inset-bottom)); justify-content:center }
-  .landscape { background-position:center,center,14% center; background-size:100% 100%,100% 100%,cover }
-  .landscape::before { background:linear-gradient(#061c2796,#001b2840,#0217237a) }
   .table, .app:has(.network) .table { width:96vw; max-width:680px }
   .row { grid-template-columns:minmax(0,1fr) auto; margin-inline:2.4cqw; gap:0; row-gap:clamp(14px,2.4vh,28px) }
   .status { grid-row:1; grid-column:1/-1; width:auto }
@@ -345,32 +318,6 @@ main { display:flex; flex:1; flex-direction:column; align-items:center; justify-
   header h1 img { max-width:150px }
   .goal { margin-top:2.6vh }
 }
-@media(max-height:570px) and (min-aspect-ratio: 1/1) {
-  .app { --bar:48px; min-width:590px }
-  header { height:48px; padding:0 2vw }
-  header h1 img { width:112px }
-  h1 span { font-size:10px }
-  nav button { font-size:14px; padding:0 .8em }
-  .tools { font-size:13px }
-  main { padding:6px 0 8px }
-  .table,.app:has(.network) .table { width:max(480px,min(76vw,104svh)) }
-  .row { margin-inline:0 }
-  .actions,.bottom .actions { gap:6px }
-  .actions button, .bottom .actions button { font-size:12px; padding:0 6px; min-height:30px; min-width:39px }
-  .turn { font-size:18px; letter-spacing:.04em }
-  .prompt { font-size:12px; letter-spacing:0 }
-  .identity { gap:1px }
-  .scores { font-size:11px }
-  .who strong { font-size:14px }
-  .top .camp { display:none }
-  .portrait { width:40px; padding:2px }
-  .spell { height:44px; width:17cqw; gap:5px }
-  .spell b { font-size:13px }
-  .spell small { font-size:10px; letter-spacing:-.075em }
-  .goal { margin-top:10px; font-size:11px }
-  .network { font-size:12px; gap:10px }
-}
-
 /* Leave room for both rank and colour after the first reveal. */
 @media(min-width:731px) and (min-aspect-ratio:4/5), (min-width:801px) {
   .top .player { width:34cqw }
@@ -378,44 +325,6 @@ main { display:flex; flex:1; flex-direction:column; align-items:center; justify-
 @media(max-width:390px) {
   .top .player:has(.level) .camp { position:absolute; left:0; transform:translateY(22px); min-width:46px; padding:0 4px; text-align:center }
 }
-/* In short landscape viewports keep the full board between two control rails. */
-@media(max-height:540px) and (min-aspect-ratio:3/2) {
-  .app { min-width:0 }
-  header { height:43px; padding:0 2.4vw }
-  main { padding:48px 0 7px; justify-content:center }
-  .table, .app:has(.network) .table {
-    width:min(calc(100vw - 235px),calc((100svh - 138px)*1.87));
-    position:relative; max-width:none; --rail:calc((100vw - 100cqw)*.5 - 8px);
-  }
-  .row { display:contents }
-  .top .status { position:absolute; bottom:100%; left:50%; transform:translateX(-50%); width:max-content; max-width:100vw; padding-bottom:8px; display:flex; align-items:center; justify-content:center; gap:14px }
-  .turn { white-space:nowrap }
-  .turn span { display:none }
-  .prompt { margin:0 }
-  .table .row .player, .table .actions { position:absolute; width:var(--rail); right:calc(100% + 4px); justify-content:center; gap:6px }
-  .top .player { top:0 }
-  .bottom .player { top:54% }
-  .table .portrait { width:34px }
-  .table .player .who { gap:3px }
-  .top .who:has(.level) strong { display:none }
-  .top .camp { display:inline-block; padding:1px 3px }
-  .level { padding:2px 4px }
-  .top .actions { top:20% }
-  .bottom .actions { top:75% }
-  .actions button,.bottom .actions button { flex-direction:column; gap:2px; height:42px; padding:1px 5px; min-width:42px; font-size:12px; background:#061b27aa; border:1px solid #c7c5a875 }
-  .actions .lucide,.bottom .actions .lucide { width:16px; height:16px }
-  .spells { position:absolute; left:calc(100% + 4px); width:var(--rail); top:0; height:100%; flex-direction:column; gap:2.6cqw; align-items:center; justify-content:center }
-  .spell { width:92%; max-width:138px; height:26%; max-height:71px; justify-content:center; gap:6px }
-  .spell-art { width:min(42%,10cqw) }
-  .spell b { font-size:15px }
-  .spell small { font-size:11px; letter-spacing:0 }
-  .scores { font-size:11px }
-  .scores span { gap:0 }
-  .goal, .network { margin-top:15px; font-size:12px }
-  .network+.goal { display:none }
-  .landscape { background-size:100% 100%,100% 100%,cover }
-}
-
 .square[aria-disabled=true] { cursor:default; pointer-events:none }
 .square:has(.moving) { z-index:1 }
 .square.latest:has(.moving) { z-index:2 }
@@ -439,7 +348,3 @@ main { display:flex; flex:1; flex-direction:column; align-items:center; justify-
   100% { opacity:0; transform:scale(1.5) rotate(9deg) }
 }
 .still .pulse,.still .depart { display:none }
-@media (max-height:540px) and (min-aspect-ratio:3/2) {
-  .top .player:has(.level) .portrait { width:30px }
-  .top .player .level, .top .player .camp { font-size:10px; padding:1px 3px }
-}

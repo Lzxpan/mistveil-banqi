@@ -195,25 +195,6 @@ a.primary { display:block; text-decoration:none }
   dialog[aria-label="其他分頁已更新棋局"] .buttons { display:block }
   dialog[aria-label="其他分頁已更新棋局"] h2 { font-size:18px; letter-spacing:.04em }
 }
-@media(max-height:540px) and (min-aspect-ratio:3/2) {
-  .rival-skills { position:absolute; top:calc(100% + 2px); left:0; width:100%; justify-content:center; gap:6px }
-  .rival-skills button { gap:3px; font-size:11px; min-height:20px; min-width:30px }
-  .rival-skills .spell-art { width:17px }
-  .rival-skills .spent .spell-art { display:none }
-  .rival-skills .spent { flex-direction:column; gap:0 }
-  .top .player:has(.rival-skills) ~ .actions { top:calc(25% + 5px) }
-  .threat { font-size:12px; margin:0 }
-}
-@media(max-height:540px) and (min-aspect-ratio:3/2) and (max-width:745px) {
-  .rival-skills button { flex-direction:column; gap:0 }
-  .rival-skills .spell-art { width:14px }
-  .top .player:has(.rival-skills) ~ .actions { top:max(66px,28%) }
-}
-@media(max-height:355px) and (min-aspect-ratio:3/2) {
-  .top .player:has(.rival-skills) ~ .actions { top:67px }
-  .top .actions button { height:29px; min-height:29px }
-  .top .actions .lucide { display:none }
-}
 @media (max-width:380px) and (max-height:700px) and (orientation:portrait) {
   .app header { grid-template-rows:49px 40px }
   main { padding-top:10px }

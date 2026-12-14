@@ -1,0 +1,188 @@
+.phone-tools, .rotate-tip, .more-list i { display:none }
+.more-list { display:grid; grid-template-columns:repeat(2,1fr); gap:8px }
+.more-list button {
+  border-radius:7px; background:#052429; color:var(--paper); border:1px solid #cea86766;
+  min-height:44px; width:100%; font-size:15px; letter-spacing:.04em;
+}
+.more-list button:disabled { opacity:.48 }
+.more-list button svg { color:var(--gold) }
+.more-list .music-switch::after { display:none }
+@media (max-height:570px) and (orientation:landscape) {
+  dialog:has(.more-list) { width:560px }
+  .more-list { grid-template-columns:repeat(3,1fr) }
+}
+
+/* These controls remain mounted through orientation changes. Reserve space
+   for the system cutout and the actual number of toolbar buttons. */
+@media (max-width:600px) and (orientation:portrait), (max-height:570px) and (orientation:landscape) {
+  .app { -webkit-text-size-adjust:100% }
+  .app > header, .match .row .actions, .match > .goal:not(.local-note) { display:none }
+  .app .landscape {
+    background:
+      linear-gradient(#031922e8,#08323970 48%,#061e27e0),
+      linear-gradient(90deg,#05242799,transparent 32% 68%,#05242799),
+      var(--painting) center/cover,#08363b;
+  }
+  .app main.match {
+    --st:env(safe-area-inset-top,0px); --sb:env(safe-area-inset-bottom,0px);
+    --sl:env(safe-area-inset-left,0px); --sr:env(safe-area-inset-right,0px);
+    --tools:44px; --net:0px;
+    padding:var(--st) var(--sr) var(--sb) var(--sl);
+    min-height:100vh; min-height:100dvh; width:100%; justify-content:flex-start;
+  }
+  .match:has(.phone-tools button + button) { --tools:88px }
+  .app main.match:has(.network) { --net:134px }
+  .match .phone-tools,.match > .network {
+    display:flex; position:absolute; top:var(--st); right:var(--sr); margin:0;
+    align-items:center; height:44px; z-index:6; justify-content:flex-end;
+  }
+  .phone-tools button { height:44px; width:44px; color:#ffe4a6 }
+  .phone-tools svg { width:22px; height:22px }
+  .match > .network { right:calc(var(--sr) + var(--tools)); gap:6px; flex-wrap:nowrap }
+  .match .network > span:not(.clock) { display:none }
+  .match .network:has(.reconnect) > .clock { display:none }
+  .match .network > span.reconnect { display:flex; gap:3px; color:#ffcb94; font-size:12px }
+  .match .network .reconnect .clock svg { display:none }
+  .match .network .clock { font-size:14px; gap:3px }
+  .match .network .chat-control { font-size:14px; height:36px; padding:4px 7px; gap:4px }
+  .match .status { width:100%; align-items:center; margin:0; gap:8px }
+  .match .turn { font-size:clamp(16px,2.4vw,20px); white-space:nowrap; letter-spacing:.06em }
+  .match .turn span { display:none }
+  .match .prompt { line-height:1.36; font-size:clamp(13px,1.8vw,16px); letter-spacing:0; margin:0; white-space:normal; text-wrap:balance }
+  .match .threat { margin:0; min-height:32px; font-size:13px; line-height:1.2 }
+  .match .wood { container-type:inline-size }
+  .match .local-note { font-size:12px; letter-spacing:0; margin:4px 0 }
+  .match .rotate-tip button,.match .level { color:var(--gold) }
+  .match .spell:disabled { filter:grayscale(.65) brightness(.8) }
+  .match .seal-routes button { min-height:34px; min-width:94px }
+}
+@media (max-width:600px) and (orientation:portrait) {
+  .app .match > .table[data-variant] { width:calc(100% - 10px); max-width:none; margin:auto 0 }
+  .match .row { grid-template-columns:1fr; margin-inline:6px; row-gap:clamp(7px,1.6svh,18px) }
+  .match .row.top { margin-bottom:10px }
+  .match .status, .match .top.row { position:static }
+  .match .turn {
+    position:absolute; left:calc(var(--sl) + 12px); top:var(--st); height:44px; font-size:clamp(16px,4.5vw,21px);
+  }
+  .match > .table { filter:none; padding-top:46px }
+  .match .prompt { font-size:14px; min-height:20px }
+  .match .who strong { max-width:44vw }
+  .match .player { gap:10px; padding-inline:4px }
+  .match .portrait { width:clamp(40px,11vw,58px) }
+  .match .identity { gap:4px; flex:1; display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:center }
+  .match .rival-skills { position:static; grid-column:1/-1; gap:16px }
+  .match .rival-skills button { min-height:30px }
+  .match .rival-skills .spell-art { width:20px }
+  .match .top .player:has(.rival-skills) { padding-bottom:0 }
+  .match .top .player:has(.level) .camp { position:static; transform:none; min-width:0 }
+  .match .scores { gap:4px; font-size:13px }
+  .match .spells { grid-row:2; width:100%; justify-content:center }
+  .match .spell { flex:1; min-height:52px; height:clamp(52px,7.5svh,76px); width:auto; gap:5px; padding:3px; justify-content:center }
+  .match .spell .spell-art { width:clamp(27px,9vw,50px) }
+  .match .spell b { font-size:16px }
+  .match .spell small { font-size:11px }
+  .match .variant-bar .variant-picker button { min-height:44px }
+  .match .seal-routes { margin-top:10px }
+  .match .rotate-tip {
+    margin:5px 0 9px; padding:0 10px; width:calc(100% - 22px); display:flex; align-items:center; justify-content:space-between;
+    font-size:13px; color:#d0edeb; background:#052831c4; border:1px solid #d4c1985c; border-radius:8px;
+  }
+  .rotate-tip span { display:flex; align-items:center; gap:6px }
+  .rotate-tip button { min-height:44px; text-decoration:underline; text-underline-offset:4px }
+}
+@media (max-width:359px) and (orientation:portrait) {
+  .match .network .chat-control { font-size:0; width:40px }
+  .match .chat-control svg { width:20px; height:20px }
+  .match .scores { font-size:11px }
+  .match .scores span { gap:1px }
+  .match .rival-skills { gap:6px }
+}
+/* Size the board against the safe content box, with symmetric side columns
+   for both players and skills. No transform or orientation-specific board DOM. */
+@media (max-height:570px) and (orientation:landscape) {
+  .app main.match { display:block; container-type:size; flex:none; height:100vh; height:100dvh }
+  .app .match > .table[data-variant] {
+    --rail:clamp(88px,14vw,138px); --right:var(--rail); --footer:38px; --expanded:0px;
+    --board:min(calc(100cqw - var(--rail) - var(--right)),calc((100cqh - 44px - var(--expanded) - var(--footer) - 10px) * 2));
+    container-type:normal; display:grid; position:relative; width:100%; height:100%; max-width:none;
+    grid-template-columns:minmax(var(--rail),1fr) var(--board) minmax(var(--right),1fr);
+    grid-template-rows:44px var(--expanded) minmax(0,1fr) minmax(0,1fr) var(--footer);
+  }
+  .app .match > .table[data-variant=classic] { --footer:0px }
+  .app .match > .table[data-variant=classic][data-opening=false] {
+    --right:0px; grid-template-columns:var(--rail) minmax(0,1fr) 0;
+  }
+  .match .classic-strip { display:none }
+  .match .top .player { container-type:inline-size }
+  @container (width < 105px) {
+    .match .who:has(.camp) .level { display:none }
+  }
+  .app .match > .table[data-variant]:has(.threat-list) { --expanded:48px }
+  .match .threat-list {
+    grid-column:1/-1; grid-row:2; flex-wrap:nowrap; white-space:nowrap; gap:6px;
+    margin:0 4px; padding:3px 6px; min-width:0; align-self:center; font-size:13px;
+  }
+  .match .threat-list small { display:none }
+  .match .threat-lines { flex-basis:auto; min-width:0; flex-wrap:nowrap; justify-content:safe center }
+  .match .threat-lines button { flex:none; padding:4px; width:auto }
+  .match .row { display:contents }
+  .match .status {
+    grid-column:1/-1; grid-row:1; display:flex; padding:0 calc(var(--tools) + var(--net) + 4px) 0 12px;
+    justify-content:flex-start; gap:clamp(8px,2vw,20px); text-align:left;
+  }
+  .match .threat { flex:none; font-size:0; margin-left:auto }
+  .match .threat::before { content:'再失一印即敗'; font-size:13px }
+  .match .threat svg { width:14px; height:14px }
+  .match .wood.with-axes {
+    grid-column:2; grid-row:3/5; place-self:center; width:var(--board); padding:12px 5px 4px 11px;
+    box-shadow:0 -1px #d7b475,0 1px #ae7639,0 3px #401f12,0 4px 10px #001513cc; border-radius:6px;
+  }
+  .match .wood::before { inset:2px; border-radius:4px }
+  .match .wood::after { display:none }
+  .match .corner { width:2cqw }
+  .match .board-files { inset:0 5px auto 11px; height:12px; font-size:11px }
+  .match .board-ranks { inset:12px auto 4px 0; width:11px; font-size:11px }
+  .match .dice-stage { inset:12px 5px 4px 11px }
+  .match .player {
+    grid-column:1; grid-row:3; align-self:center; justify-self:center; width:96%; max-width:148px;
+    flex-direction:column; gap:5px; text-align:center; filter:drop-shadow(0 1px 3px #001516);
+  }
+  .match .player.self { grid-row:4 }
+  .match .portrait { width:clamp(32px,10cqh,54px); padding:2px }
+  .match .portrait i { border-width:1px }
+  .match .identity { width:100%; align-items:center; gap:3px }
+  .match .who { align-items:center; justify-content:center; gap:3px }
+  .match .who .level svg { display:none }
+  .match .who strong { font-size:clamp(13px,1.7vw,18px); letter-spacing:0 }
+  .match :is(.camp,.level) { font-size:11px; padding:1px 3px; letter-spacing:0 }
+  .match .scores,.match .material { font-size:clamp(11px,1.45vw,14px); gap:3px; letter-spacing:0 }
+  .match .scores span { gap:0 }
+  .match .rival-skills { width:100%; justify-content:space-evenly; gap:0 }
+  .match .rival-skills button { flex:1; flex-direction:column; gap:1px; font-size:clamp(11px,1.52vw,14px); min-height:32px }
+  .match .rival-skills .spell-art { width:clamp(17px,5cqh,26px) }
+  .match .rival-skills .spent .spell-art { display:none }
+  .match .rival-skills small { order:-1 }
+  .match .spells:not(.classic-strip) {
+    grid-column:3; grid-row:3/5; align-self:center; flex-direction:column; width:90%; max-width:132px; gap:2.4cqh;
+  }
+  .match .spell { width:100%; height:clamp(44px,19cqh,92px); flex-direction:column; padding:1px; gap:3px; justify-content:center }
+  .match .spell-art { width:clamp(28px,9cqh,45px) }
+  .match .spell b { font-size:clamp(14px,4cqh,19px) }
+  .match .spell small { display:none }
+  .match .variant-bar b { font-size:clamp(14px,2vw,20px); letter-spacing:.06em }
+  .match .variant-picker { width:100%; flex-direction:column; padding:3px }
+  .match .variant-picker button { white-space:nowrap; width:100%; min-height:48px; font-size:clamp(13px,1.8vw,18px); padding:2px; letter-spacing:0 }
+  .match .variant-picker button svg { display:none }
+  .match .seal-routes { grid-column:1/-1; grid-row:5; margin:0; font-size:14px }
+  .match .seal-routes button { font-size:16px; height:34px }
+  .match .local-note { display:none }
+  .panel .local-note { margin:0 0 8px; font-size:13px }
+  .match .table:has(.threat-list) .portrait { display:none }
+  .match .table:has(.threat-list) .spell { height:clamp(42px,16cqh,80px) }
+  .match .table:has(.threat-list) .spell-art { max-width:7.5cqh }
+  .match .table:has(.threat-list) .spell { gap:1px }
+  .match .table:has(.threat-list) .rival-skills .spell-art { max-width:5cqh }
+}
+@media (max-height:370px) and (orientation:landscape) {
+  .match .top .player:has(.rival-skills) .portrait { display:none }
+}

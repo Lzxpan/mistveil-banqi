@@ -1,0 +1,120 @@
+/* One painting per orientation. The ink wash behind the table leaves the
+   outer peaks visible and keeps the score and dice easy to read. */
+.morning, .landscape { --painting:url('/art/valley.webp') }
+@media (orientation:portrait) {
+  .morning, .landscape { --painting:url('/art/valley-portrait.webp') }
+}
+.landscape {
+  background:
+    linear-gradient(#031e29ed,#06232dc9 17%,#0a2c3429 34%,#0b313438 62%,#03212bf0 87%,#011a24f7),
+    radial-gradient(ellipse 54% 76% at 50% 55%,#05262aeb 43%,#05383d22),
+    var(--painting) center/cover, #123c3e;
+}
+header h1 button { gap:6px }
+.tools .icon span { display:none }
+.wood::before { border-color:#edb96d }
+.dice-stage { background:radial-gradient(ellipse at 50% 40%,#07202ad9,#032427b8 62%,#031e22e3) }
+.cover {
+  min-height:100vh; min-height:100dvh; isolation:isolate; overflow:clip;
+  color:#103f38; padding:max(18px,env(safe-area-inset-top)) 0 max(6svh,env(safe-area-inset-bottom));
+  gap:clamp(30px,6.2svh,78px); font-family:var(--serif);
+}
+.morning { position:absolute; inset:0; background:var(--painting) center/cover,#f4e7d1; z-index:-1; pointer-events:none; overflow:hidden }
+.mist {
+  position:absolute; inset:20% 0 26%;
+  background:radial-gradient(ellipse 37% 15% at 17% 66%,#fffdfa88,transparent),
+    radial-gradient(ellipse 45% 20% at 80% 45%,#fffdf6a3,transparent);
+  animation:float-mist 23s ease-in-out infinite alternate;
+}
+.glints {
+  position:absolute; inset:67% 35% 2% 20%;
+  background:radial-gradient(ellipse 2.6% 1.4% at 50% 60%,#fffdf4,transparent),
+    radial-gradient(ellipse 2% 1.4% at 31% 50%,#fffde0,transparent),
+    radial-gradient(ellipse 1.5% 1.4% at 47% 25%,white,transparent),
+    radial-gradient(ellipse 4% 1.1% at 38% 71%,white,transparent),
+    radial-gradient(ellipse 3% 1.4% at 65% 46%,white,transparent);
+  animation:water-light 3s ease-in-out alternate infinite;
+}
+.morning i {
+  position:absolute; top:-4%; height:clamp(4px,.48vw,9px); aspect-ratio:2.3; border-radius:95% 0;
+  background:linear-gradient(150deg,#ffe58b,#ba6d19); animation:leaf linear infinite;
+}
+@keyframes float-mist { from { transform:translateX(-14%); opacity:.45 } to { transform:translateX(13%) } }
+@keyframes water-light { from { opacity:0; transform:scaleX(.95) } to { opacity:.9 } }
+@keyframes leaf {
+  0%,100% { opacity:0 }
+  14%,77% { opacity:.8 }
+  35% { transform:translate(5vw,35dvh) rotate(152deg) rotateX(68deg) }
+  65% { transform:translate(-3vw,67dvh) rotate(315deg) }
+  100% { transform:translate(7vw,105dvh) rotate(510deg) rotateX(80deg) }
+}
+.still .morning > * { display:none }
+@media (prefers-reduced-motion:reduce) { .morning > * { display:none } }
+.cover-title { --size:min(44vw,68svh,680px); margin-bottom:.45svh }
+.cover h1 { margin:auto; gap:calc(var(--size)*.015); filter:drop-shadow(0 2px 2px #fff5de) }
+.cover h1 img {
+  width:var(--size); filter:brightness(0) saturate(100%) invert(19%) sepia(20%) saturate(1432%) hue-rotate(122deg);
+}
+.cover h1 span {
+  font-size:calc(var(--size)*.055); color:#fff3d9; background:#ac3925;
+  border:1px solid #a9331b; box-shadow:inset 0 0 0 2px #ffe6bf; margin-top:7%;
+}
+.english {
+  display:flex; align-items:center; justify-content:center; gap:1em;
+  font:600 clamp(12px,calc(var(--size)*.034),22px)/1.3 Georgia,serif;
+  letter-spacing:.32em; text-transform:uppercase; text-shadow:0 1px 2px #fff5d8;
+}
+.english svg { width:calc(var(--size)*.215); color:#95682b }
+.english svg:last-child { transform:scaleX(-1) }
+.entrances { display:grid; gap:clamp(12px,2svh,22px); filter:drop-shadow(0 4px 5px #4e330c4a) }
+.entrances button {
+  position:relative; isolation:isolate; font-weight:700; font-size:clamp(20px,3.1svh,30px);
+  min-height:2.85em; width:clamp(260px,38svh,370px); gap:.8em; padding-left:.19em;
+  letter-spacing:.19em; color:#fff3c9; text-shadow:0 2px 3px #002b24;
+  --shape:polygon(12px 0, calc(100% - 12px) 0, 100% 12px, 100% calc(100% - 12px), calc(100% - 12px) 100%,12px 100%,0 calc(100% - 12px),0 12px);
+  clip-path:var(--shape);
+  background:linear-gradient(120deg,#90541a,#fff9bf 26%,#b98035 52%,#fff9bf 76%,#916027);
+}
+.entrances button::before, .entrances button::after { content:''; position:absolute; z-index:-1; clip-path:var(--shape) }
+.entrances button::before {
+  inset:2px; background:linear-gradient(130deg,#337d68,#075349 38%,#0b544c 63%,#266a59);
+  box-shadow:inset 0 0 10px 3px #00342a;
+}
+.entrances button::after {
+  inset:6px; background:
+    radial-gradient(8px 8px at 7% 50%,#fff2a8 20%,transparent 32%,transparent 50%,#f9df8e 54%,transparent 72%),
+    radial-gradient(8px 8px at 93% 50%,#fff2a8 20%,transparent 32%,transparent 50%,#f9df8e 54%,transparent 72%),
+    linear-gradient(transparent,#ffecb31f 47%,transparent 53%);
+  box-shadow:inset 0 0 0 1px #ffdf8c9c;
+}
+.entrances .continue::before { background:linear-gradient(130deg,#963e21,#ac4b32,#7d2b1d); box-shadow:inset 0 0 9px 2px #582515 }
+.entrances .lucide { width:1.13em; height:1.13em; color:#ffe8ae }
+.entrances button:focus-visible { filter:brightness(1.5) }
+.entrances button:active { transform:scale(.97) }
+.cover-tools {
+  display:flex; align-items:center; padding:1px 10px; background:#fff7dbd9; border-radius:40px;
+  border:1px solid #a47b3b87; box-shadow:inset 0 0 0 2px #fffae8d9,0 2px 13px #5f421638;
+}
+.cover-tools button { min-height:44px; font-size:clamp(15px,1.9svh,19px); padding:0 1.1em; gap:.43em; font-weight:600; letter-spacing:.055em }
+.cover-tools button+button { position:relative }
+.cover-tools button+button::before { content:''; position:absolute; left:0; width:1px; height:1.1em; background:#ad853e9e }
+.cover-tools button:focus-visible { outline-color:#184d47 }
+@media (hover:hover) {
+  .entrances button:hover { filter:brightness(1.17); transform:translateY(-2px) }
+  .cover-tools button:hover { color:#98331c }
+}
+@media (orientation:portrait) {
+  .cover { padding-bottom:max(13svh,env(safe-area-inset-bottom)); gap:5.5svh }
+  .cover-title { --size:min(82vw,50svh,620px) }
+  .cover-tools button { padding:0 clamp(8px,3vw,20px); font-size:clamp(14px,4vw,19px) }
+  .entrances button { width:min(68vw,360px); font-size:clamp(19px,5.6vw,28px) }
+}
+@media (max-height:570px) and (orientation:landscape) {
+  .cover { gap:4svh; padding:max(8px,env(safe-area-inset-top)) 0 max(12px,env(safe-area-inset-bottom)) }
+  .cover-title { --size:min(48vw,66svh); margin:0 }
+  .entrances { gap:9px }
+  .entrances button { font-size:clamp(17px,4.9svh,22px); width:clamp(212px,60svh,282px); min-height:2.6em }
+  .cover-tools button { padding:0 12px; font-size:14px; min-height:39px }
+  .cover:has(.continue) { gap:2.5svh }
+  .cover:has(.continue) .cover-title { --size:min(82vw,54svh) }
+}

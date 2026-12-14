@@ -6,6 +6,7 @@ import { once } from 'node:events'
 import { existsSync } from 'node:fs'
 import { chromium } from 'playwright-core'
 import { applyAction, createMatch } from '../src/game/rules.ts'
+import { action, button, click, continuePortrait, enter, reloadBoard } from './navigation.mjs'
 
 function accessSave(page, setup) {
   return page.evaluate(setup => new Promise((resolve,reject) => {
@@ -64,23 +65,22 @@ const port = process.env.TEST_PORT || 3521
 const root = 'http://127.0.0.1:' + port
 const desktop = {width:1363,height:936}
 const phone = {width:390,height:844}
-const button = (page,name) => page.getByRole('button',{name,exact:true})
-const click = (page,name) => button(page,name).click()
 const square = (page,at) => page.locator('main [data-at="' + at + '"]')
 const myTurn = page => page.locator('main .turn').filter({hasText:'你的回合'}).waitFor()
 const practice = page => page.evaluate(()=>JSON.parse(sessionStorage.getItem('mist-practice-v2')))
 const watch = '對手已有兩枚靈印，再奪一印即勝'
 const errors = []
-async function openPage(context) {
+async function openPage(context,mode) {
   const page = await context.newPage()
   await page.goto(root)
-  await square(page,0).waitFor({state:'attached'})
+  await enter(page,mode)
   await page.evaluate(()=>document.fonts.ready)
   return page
 }
 
 async function snapshot(page,name,viewport = desktop) {
   await page.setViewportSize(viewport)
+  await continuePortrait(page)
   const width = await page.evaluate(()=>document.documentElement.scrollWidth)
   assert.ok(width <= viewport.width,name + ' 畫面寬度超出 ' + viewport.width)
   if (process.env.SHOTS) {
@@ -93,11 +93,11 @@ function settledDice(first) {
 }
 async function setupBoard(page,ply,dice = settledDice(ply%2)) {
   await accessSave(page,{opening:false,match:position(ply,ply%2),dice})
-  await page.reload()
+  await reloadBoard(page)
   await myTurn(page)
 }
 async function setLevel(page,level) {
-  await click(page,'電腦對戰')
+  await action(page,'電腦對戰')
   await page.locator('dialog .option').filter({hasText:level}).click()
 }
 async function coords(scope) {
@@ -207,7 +207,7 @@ async function formalGame(context) {
   assert.equal(win.stats.normal.win,0)
   await click(page,'再戰一局')
   await button(page,'上一局棋譜').waitFor()
-  await page.reload()
+  await reloadBoard(page)
   await button(page,'電腦難度 中階').waitFor()
   await click(page,'上一局棋譜')
   const replay = page.locator('dialog')
@@ -234,13 +234,13 @@ async function formalGame(context) {
   await replay.locator('.route-current,.route-next').first().waitFor({state:'detached'})
   assert.ok(await replay.isVisible())
   await click(page,'關閉')
-  await click(page,'對局設定')
+  await action(page,'對局設定')
   assert.equal(await replay.locator('.stats[data-category]').count(),5)
   await replay.locator('.stats[data-category=hard]').filter({hasText:/1 勝.*100%/}).waitFor()
   await snapshot(page,'stats-mobile',phone)
   await click(page,'關閉')
   await setupBoard(page,0)
-  await click(page,'棋譜')
+  await action(page,'棋譜')
   await click(page,'上一局')
   assert.equal(await ply.inputValue(),'15')
   await click(page,'本局')
@@ -253,7 +253,7 @@ async function formalGame(context) {
 
 async function tabs(context) {
   const a = await formalGame(context)
-  const b = await openPage(context)
+  const b = await openPage(context,'繼續對局')
   await myTurn(b)
   await square(a,0).click()
   await button(b,'保留本頁練習').waitFor()
@@ -275,16 +275,16 @@ async function tabs(context) {
   assert.equal(saved.level,'easy')
   assert.notEqual(saved.id,official.current.id)
   assert.deepEqual(saved.match.game.history[0].action,flip(31))
-  await b.reload()
+  await reloadBoard(b)
   await button(b,'返回正式對局').waitFor()
   assert.deepEqual(await practice(b),saved)
   await snapshot(b,'practice-mobile',phone)
-  await click(b,'認輸')
+  await action(b,'認輸')
   await click(b,'確認認輸')
   await b.getByRole('dialog',{name:'惜敗'}).waitFor()
   await click(b,'關閉')
   assert.equal((await practice(b)).match.game.result.reason,'resign')
-  await a.reload()
+  await reloadBoard(a)
   await myTurn(a)
   assert.deepEqual(await readSave(a),official)
   assert.equal(await practice(a),null)
@@ -293,7 +293,7 @@ async function tabs(context) {
   assert.equal(await practice(b),null)
   await b.locator('main .open[data-at="0"]').waitFor()
   assert.deepEqual(await readSave(b),official)
-  await click(a,'重開')
+  await action(a,'重開')
   await click(a,'確認重新開局')
   await click(b,'載入最新進度')
   await button(b,'開始擲骰').waitFor()
@@ -310,14 +310,14 @@ async function staleWrites(context) {
   await context.addInitScript(()=>Object.defineProperty(window,'BroadcastChannel',{value:undefined}))
   const a = await openPage(context)
   await setupBoard(a,0)
-  const b = await openPage(context)
+  const b = await openPage(context,'繼續對局')
   await myTurn(b)
   await square(a,0).click()
   await waitForSave(a,s=>s.current.match.game.history.length > 0)
   await square(b,31).click()
   await button(b,'保留本頁練習').waitFor()
   await myTurn(a)
-  await a.reload()
+  await reloadBoard(a)
   await myTurn(a)
   const official = await readSave(a)
   assert.equal(official.current.match.game.history.length,2)
@@ -331,7 +331,7 @@ async function staleWrites(context) {
 
   // Both pages submit the winning move against the very same revision.
   await setupBoard(a,14)
-  const other = await openPage(context)
+  const other = await openPage(context,'繼續對局')
   const both = [a,other]
   const before = await readSave(a)
   for (const at of [1,2]) await Promise.all(both.map(p=>square(p,at).click()))
@@ -349,7 +349,7 @@ async function staleWrites(context) {
   assert.equal(settled.stats.normal.win,1)
   assert.deepEqual(settled.previous.game,position(15).game)
   await winner.close()
-  await stale.reload()
+  await reloadBoard(stale)
   await result.waitFor()
   assert.deepEqual(await readSave(stale),settled)
 
@@ -374,7 +374,7 @@ async function migration(context) {
     localStorage.setItem('mist-level',JSON.stringify('easy'))
     localStorage.setItem('mist-game-v1',JSON.stringify(old))
   },{old,totals})
-  const [page,other] = await Promise.all([openPage(context),openPage(context)])
+  const [page,other] = await Promise.all([openPage(context,'繼續對局'),openPage(context,'繼續對局')])
   await other.close()
   await myTurn(page)
   await button(page,'電腦難度 初階').waitFor()
@@ -388,7 +388,7 @@ async function migration(context) {
     localStorage.setItem('mist-game-v1','null')
     localStorage.setItem('mist-scores-v1','null')
   })
-  await page.reload()
+  await reloadBoard(page)
   await myTurn(page)
   assert.deepEqual(await readSave(page),imported)
   await click(page,'認輸')

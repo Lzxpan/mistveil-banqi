@@ -7,6 +7,7 @@ import { once } from 'node:events'
 import { chooseAction } from '../src/game/ai.ts'
 import { DICE_MS } from '../src/protocol.ts'
 import { readSave, waitForSave } from './progress.mjs'
+import { action, button, click, continuePortrait, enter, reloadBoard } from './navigation.mjs'
 
 const port = process.env.TEST_PORT || 3328
 const root = 'http://127.0.0.1:' + port
@@ -16,10 +17,8 @@ let browser
 const errors = []
 const latest = new WeakMap()
 const sockets = new WeakMap()
-const button = (p, name) => p.getByRole('button', { name, exact: true })
 const modal = p => p.locator('dialog[open]')
 const dialog = (p, name) => p.getByRole('dialog', {name, exact:true}).waitFor()
-const click = (p, name) => button(p, name).click()
 const square = (p, at) => p.locator('main [data-at="' + at + '"]')
 const waitTurn = p => p.locator('main .turn').filter({hasText:'你的回合'}).waitFor()
 const cells = p => p.locator('main .open')
@@ -41,7 +40,11 @@ async function newPage(width, height, path = '/') {
   page.on('pageerror',e => errors.push(e.message))
   page.on('console',m => { if (m.type()==='error') errors.push(m.text()) })
   await page.goto(root + path)
-  await square(page,0).waitFor({state:'attached'})
+  if (path === '/') {
+    await page.locator('.cover').waitFor()
+    await snap(page,'cover')
+  }
+  await enter(page)
   await page.evaluate(()=>document.fonts.ready)
   return page
 }
@@ -125,7 +128,7 @@ async function startOnline(a,b,checkReload = false) {
     if (checkReload && attempt === 1) {
       // Let one full animation elapse. The opponent must still roll manually.
       const until = Date.now() + DICE_MS + 100
-      await a.reload()
+      await reloadBoard(a)
       await a.locator('.network').waitFor()
       await stage(a).waitFor()
       await a.waitForTimeout(Math.max(0,until - Date.now()))
@@ -260,7 +263,7 @@ try {
   await snap(a,'double')
   const before = await state(a)
   const savedRolls = await soloDice(a)
-  await a.reload()
+  await reloadBoard(a)
   await cells(a).first().waitFor()
   assert.deepEqual(await state(a),before)
   assert.deepEqual(await soloDice(a),savedRolls)
@@ -298,7 +301,11 @@ try {
   await click(b,'加入房間')
   const greeting = '比比看誰能擲到 <b>12 點</b>！'
   const answer = '好，祝你好運！'
-  await Promise.all([a,b].map(p=>stage(p).waitFor()))
+  await Promise.all([a,b].map(async p=>{
+    await p.locator('.network').waitFor()
+    await stage(p).waitFor()
+    await continuePortrait(p)
+  }))
   await snap(a,'dice')
   await snap(b,'dice-mobile')
   await Promise.all([a,b].map(openChat))
@@ -340,7 +347,7 @@ try {
   await snap(b,'chat-mobile')
   await Promise.all([a,b].map(p=>closeChat(p)))
   await unread.waitFor({state:'hidden'})
-  await b.reload()
+  await reloadBoard(b)
   await b.locator('.network').waitFor()
   await openChat(b)
   for (const text of [greeting, answer, inGame]) await readMessage(b,text)
@@ -374,10 +381,10 @@ try {
   await waitTurn(b)
   await square(b,31).click()
   await waitTurn(a)
-  await click(b,'離房')
+  await action(b,'離房')
   await click(b,'確認離開房間')
   await dialog(a,'你贏了')
-  await click(b,'對局設定')
+  await action(b,'對局設定')
   await b.locator('dialog .stats[data-category=online]').filter({hasText:'1 敗'}).waitFor()
   await click(b,'關閉')
   await click(a,'離開房間')
@@ -390,7 +397,7 @@ try {
   await click(a,'取消配對')
   await button(a,'建立好友房').waitFor()
   await click(a,'快速配對')
-  await click(b,'線上對戰')
+  await action(b,'線上對戰')
   await click(b,'快速配對')
   await startOnline(b,a)
   assert.equal(latest.get(a).mode,'match')

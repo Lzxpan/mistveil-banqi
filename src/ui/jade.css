@@ -1,0 +1,97 @@
+/* An 82% counter spans 10.25% of the eight-column play area. Inset the
+   artwork just enough to clip the transparent margin of each polished disc. */
+.token.back, .token.face, .stone.flipping::before {
+  font: 6.65cqw/1 var(--brush);
+}
+.token.back, .stone.flipping::before {
+  background: #06774f url('/art/jade.webp') center / 104% no-repeat;
+  filter: none;
+  box-shadow:
+    inset 0 .016em .018em #ffffffad, inset -.012em -.025em .025em #00523699,
+    0 .035em .01em #188559, 0 .065em .01em #57c89b, 0 .09em .012em #13694e,
+    0 .116em .016em #003b32, .032em .15em .105em #1e100a9e;
+}
+.token.face, .ranks span {
+  background: #daffeb url('/art/jade-face.webp') center / 104% no-repeat;
+  text-shadow: 0 .018em .009em #fffe;
+  -webkit-text-stroke: .019em;
+  box-shadow:
+    inset 0 .016em .018em #fffd, inset -.012em -.025em .025em #1e8a5b7d,
+    0 .035em .01em #b0edcf, 0 .065em .01em #66c198, 0 .095em .012em #378366,
+    0 .116em .016em #1f4b3f, .032em .15em .105em #1e100a9e;
+}
+.ranks span {
+  position: relative;
+  outline: none;
+  font-size: min(5.86vw, 29px);
+  line-height: 1;
+}
+.token.face.red, .ranks.red span { color: #900819 }
+.token.face.black, .ranks.black span { color: #0a222a }
+.token.face::after, .ranks span::after {
+  content: '';
+  position: absolute;
+  inset: 8.3%;
+  border-radius: 50%;
+  border: max(1px, .038em) solid currentColor;
+  opacity: .9;
+  box-shadow: 0 .018em 0 #ffffffda, inset 0 .017em .01em #17483249;
+  pointer-events: none;
+}
+
+/* Reflect a single sweep of light only when a counter is picked up. */
+.square.chosen .stone {
+  transform: translateY(-8%);
+  filter: none;
+  border-radius: 50%;
+  box-shadow: 0 0 0 max(1.5px, .32cqw) #fff8ae, 0 0 .68cqw .38cqw #ffeb69;
+}
+.square.chosen .token::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(118deg, transparent 43%, #fff6 48%, #fffd 50%, transparent 58%) 100% 50% / 300% 100%;
+  mask-image: radial-gradient(circle closest-side, transparent 74%, black 85%);
+  animation: jade-sheen .65s ease-out both;
+}
+@keyframes jade-sheen {
+  from { background-position: 100% 50%; opacity: 0 }
+  40% { opacity: 1 }
+  to { background-position: 0% 50%; opacity: 0 }
+}
+@media (hover: hover) {
+  .square:not(:disabled):not(.chosen):hover .stone {
+    filter: drop-shadow(0 0 .35cqw #e1ffe182);
+  }
+}
+
+/* Mirror the cloud only on the underside, so it faces the viewer before the flip. */
+.stone.flipping, .stone.flipping::before, .stone.flipping .token {
+  animation: jade-turn .47s cubic-bezier(.38,.08,.4,1);
+}
+.stone.flipping::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  transform: rotateY(180deg);
+  visibility: hidden;
+  z-index: 2;
+  animation-name: jade-hide;
+}
+.stone.flipping .token { animation-name: jade-show }
+@keyframes jade-turn {
+  0% { transform: perspective(48cqw) translateY(-3.5%) rotateY(180deg) }
+  50% { transform: perspective(48cqw) translateY(-13%) rotateY(90deg) scale(1.09) }
+  90% { transform: perspective(48cqw) translateY(-3%) rotateY(-4deg) }
+  100% { transform: perspective(48cqw) translateY(-3.5%) rotateY(0) }
+}
+@keyframes jade-hide {
+  0%, 49.99% { visibility: visible }
+  50%, 100% { visibility: hidden }
+}
+@keyframes jade-show {
+  0%, 49.99% { visibility: hidden }
+  50%, 100% { visibility: visible }
+}
+.still .square.chosen .token::before { display: none }
