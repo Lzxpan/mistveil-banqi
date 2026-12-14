@@ -1,6 +1,6 @@
-import type { Action, Game, Seat } from './game/rules.ts'
+import type { Action, Game, Seat, Variant } from './game/rules.ts'
 
-export const PROTOCOL = 3
+export const PROTOCOL = 4
 export const DICE_MS = 2600
 export const TURN_MS = 60_000
 export const RECONNECT_MS = 30_000
@@ -18,7 +18,7 @@ export interface ChatMessage {
 }
 
 export type ClientMessage =
-  | { type: 'create' | 'match'; name?: string; version?: number }
+  | { type: 'create' | 'match'; name?: string; version?: number; variant?: Variant }
   | { type: 'join'; code: string; name?: string; version?: number }
   | { type: 'resume'; code: string; token: string; version?: number }
   | { type: 'roll'; round: number; attempt: number }
@@ -40,6 +40,8 @@ export interface RoomState {
   type: 'state'
   code: string
   mode: 'private' | 'match'
+  /** 開房或開始搜尋時決定，加入、重連與再戰都沿用。 */
+  variant: Variant
   seat: Seat
   /** 只傳給自己。暫存於 sessionStorage，重新整理後用 resume 接回。 */
   token: string

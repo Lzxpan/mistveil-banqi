@@ -1,5 +1,5 @@
 import {
-  COUNTS, RANKS, WIDTH, WIN_SCORE, applyAction, isPiece, legalActions,
+  COUNTS, HEIGHT, RANKS, WIDTH, WIN_SCORE, applyAction, canCapture, isPiece, legalActions,
   positionKey, skillTargets, targets,
   type Action, type Game, type Match, type Piece, type Rank, type Seat,
 } from './rules.ts'
@@ -14,6 +14,8 @@ const WIN = 100_000
 const SEAL_VALUE = [0, 420, 1060]
 const distance = (a: number, b: number) =>
   Math.abs(a % WIDTH - b % WIDTH) + Math.abs(Math.floor(a / WIDTH) - Math.floor(b / WIDTH))
+const nearestSeal = (game: Game, at: number) =>
+  game.seals.length ? Math.min(...game.seals.map(s => distance(s, at))) : 0
 
 // Reconstruct the multiset solely from public information, never the host's deck.
 function unseen(game: Game): Piece[] {
@@ -47,10 +49,11 @@ function sampleDecks(bag: Piece[], limit: number, rng: () => number): Piece[][] 
 function flipOptions(game: Game, rng: () => number): Action[] {
   const choices: { at: number, value: number }[] = []
   const enemy: Seat = game.turn === 0 ? 1 : 0
-  const canDeny = !game.used[enemy].includes('swap')
+  const classic = game.variant === 'classic'
+  const canDeny = !classic && !game.used[enemy].includes('swap')
   game.board.forEach((cell, at) => {
     if (cell !== 'hidden') return
-    const nearest = Math.min(...game.seals.map(seal => distance(at, seal)))
+    const nearest = nearestSeal(game, at)
     let value = (nearest === 0 && canDeny ? 25 : -nearest * 3) + rng() * 2
     game.board.forEach((piece, from) => {
       if (isPiece(piece) && distance(at, from) === 1) {
@@ -61,7 +64,7 @@ function flipOptions(game: Game, rng: () => number): Action[] {
   })
   choices.sort((a, b) => b.value - a.value)
   const options: Action[] = choices.slice(0, 4).map(({ at }) => ({ type: 'flip', at }))
-  if (choices.length >= 2 && !game.used[game.turn].includes('double')) {
+  if (!classic && choices.length >= 2 && !game.used[game.turn].includes('double')) {
     const a = choices[0]!.at
     const b = choices[1]!.at
     options.push({ type: 'flip', at: Math.min(a, b), second: Math.max(a, b) })
@@ -74,7 +77,7 @@ function flipOptions(game: Game, rng: () => number): Action[] {
 function orderedMoves(game: Game, root: boolean): Move[] {
   const moves = legalActions(game, false).filter((a): a is Move => a.type === 'move')
   const swaps = game.used[game.turn].includes('swap') ? [] : game.seals.filter(s => game.board[s] === 'hidden')
-  game.board.forEach((piece, from) => {
+  if (game.variant !== 'classic') game.board.forEach((piece, from) => {
     if (!isPiece(piece) || piece.side !== game.sides[game.turn]) return
     for (const to of skillTargets(game, from, 'diagonal')) moves.push({ type: 'move', from, to, skill: 'diagonal' })
     if (root) {
@@ -88,7 +91,7 @@ function orderedMoves(game: Game, root: boolean): Move[] {
   const ranked = moves.map(move => {
     const target = game.board[move.to]
     const seal = game.seals.includes(move.to)
-    const near = Math.min(...game.seals.map(s => distance(s, move.to)))
+    const near = nearestSeal(game, move.to)
     const gain = (seal ? 900 : 0) + (isPiece(target) ? VALUE[target.rank] : 0)
     const cost = move.skill === 'swap' ? 40 : move.skill ? 12 : 0
     return { move, gain, value: gain - cost - near * 4 }
@@ -98,6 +101,20 @@ function orderedMoves(game: Game, root: boolean): Move[] {
   return ranked.filter((r, i) => root ? i < 28 || r.gain > 0 : i < 12).map(r => r.move)
 }
 
+// In an uncovered classic endgame, close the distance to weaker pieces.
+// Threats from cannons require a screen, so only targets() evaluates those.
+function pursuit(game: Game, piece: Piece, from: number) {
+  if (piece.rank === 'cannon') return 0
+  let bonus = 0
+  for (let at = 0; at < game.board.length; at++) {
+    const other = game.board[at]
+    if (isPiece(other) && canCapture(piece, other) && !canCapture(other, piece)) {
+      bonus = Math.max(bonus, (WIDTH + HEIGHT - 1 - distance(from, at)) * 4)
+    }
+  }
+  return bonus
+}
+
 function evaluate({ game, deck }: Match, includeInitiative = true): number {
   const me = game.turn
   const enemy = me === 0 ? 1 : 0
@@ -105,22 +122,26 @@ function evaluate({ game, deck }: Match, includeInitiative = true): number {
   const reserve = (seat: Seat) =>
     SEAL_VALUE[game.scores[seat]]! + (game.used[seat].includes('diagonal') ? 0 : 48) +
     (!deck.length || game.used[seat].includes('swap') ? 0 : 110)
-  let score = reserve(me) - reserve(enemy)
+  const classic = game.variant === 'classic'
+  let score = classic ? 0 : reserve(me) - reserve(enemy)
   let initiative = 0
   for (const piece of deck) score += (piece.side === side ? 1 : -1) * VALUE[piece.rank]
-  const canSwap = !game.used[me].includes('swap') && game.seals.some(s => game.board[s] === 'hidden')
+  const canSwap = !classic && !game.used[me].includes('swap') && game.seals.some(s => game.board[s] === 'hidden')
   for (let from = 0; from < game.board.length; from++) {
     const p = game.board[from]
     if (!isPiece(p)) continue
     const own = p.side === side
     const moves = targets(game.board, from)
-    const near = Math.min(...game.seals.map(s => distance(from, s)))
-    score += (own ? 1 : -1) * (VALUE[p.rank] + moves.length * 3 + Math.max(0, 5 - near) * 6)
+    const position = classic ? (deck.length ? 0 : pursuit(game, p, from))
+      : Math.max(0, 5 - nearestSeal(game, from)) * 6
+    score += (own ? 1 : -1) * (VALUE[p.rank] + moves.length * 3 + position)
     if (!own || !includeInitiative) continue
-    moves.push(...skillTargets(game, from, 'diagonal'))
-    const claim = canSwap || moves.some(to => game.seals.includes(to))
-    if (claim && game.scores[me] === WIN_SCORE - 1) return WIN - 100
-    if (claim) initiative = Math.max(initiative, 350)
+    if (!classic) {
+      moves.push(...skillTargets(game, from, 'diagonal'))
+      const claim = canSwap || moves.some(to => game.seals.includes(to))
+      if (claim && game.scores[me] === WIN_SCORE - 1) return WIN - 100
+      if (claim) initiative = Math.max(initiative, 350)
+    }
     for (const to of moves) {
       const victim = game.board[to]
       if (isPiece(victim)) initiative = Math.max(initiative, VALUE[victim.rank])

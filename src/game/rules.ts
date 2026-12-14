@@ -10,6 +10,7 @@ export function nextSeal(path: number, at: number): number {
 }
 
 export type Seat = 0 | 1
+export type Variant = 'seals' | 'classic'
 export type Side = 'red' | 'black'
 export type Rank = typeof RANKS[number]
 export type Piece = { side: Side, rank: Rank }
@@ -31,11 +32,12 @@ export type Result = {
   reason: 'elimination' | 'blocked' | 'seals' | 'repetition' | 'quiet' | 'resign' | 'timeout' | 'disconnect' | 'agreement'
 }
 export type Game = {
+  variant?: Variant // Saves from before classic mode use the seals rules.
   board: Cell[]
   turn: Seat
   sides: [Side | null, Side | null]
   used: [Skill[], Skill[]]
-  seals: [number, number]
+  seals: number[] // One position per path, empty in classic games.
   scores: [number, number]
   history: MoveRecord[]
   result: Result | null
@@ -71,7 +73,7 @@ function randomFraction(): number {
   return globalThis.crypto.getRandomValues(new Uint32Array(1))[0]! / 2 ** 32
 }
 
-export function createMatch(first: Seat = 0, rng: () => number = randomFraction): Match {
+export function createMatch(first: Seat = 0, rng: () => number = randomFraction, variant: Variant = 'seals'): Match {
   const deck: Piece[] = []
   for (const side of ['red', 'black'] as const) {
     for (const rank of RANKS) {
@@ -87,9 +89,9 @@ export function createMatch(first: Seat = 0, rng: () => number = randomFraction)
     deck[j] = tmp
   }
   const game: Game = {
-    board: Array<Cell>(WIDTH * HEIGHT).fill('hidden'),
+    variant, board: Array<Cell>(WIDTH * HEIGHT).fill('hidden'),
     turn: first, sides: [null, null], history: [], result: null, quiet: 0,
-    used: [[], []], seals: [PATHS[0][0]!, PATHS[1][0]!], scores: [0, 0],
+    used: [[], []], seals: variant === 'classic' ? [] : PATHS.map(path => path[0]!), scores: [0, 0],
   }
   game.repetitions = { [positionKey(game)]: 1 }
   return { game, deck }
@@ -145,7 +147,7 @@ export function targets(board: Cell[], from: number): number[] {
 }
 
 function canUse(game: Game, skill: Skill): boolean {
-  return !game.result && game.sides[game.turn] !== null && !game.used[game.turn].includes(skill)
+  return game.variant !== 'classic' && !game.result && game.sides[game.turn] !== null && !game.used[game.turn].includes(skill)
 }
 
 export function skillTargets(game: Game, from: number, skill: 'swap' | 'diagonal'): number[] {
@@ -186,7 +188,7 @@ export function legalActions(game: Game, includeSkills = true): Action[] {
       for (const to of targets(game.board, from)) actions.push({ type: 'move', from, to })
     }
   })
-  if (!includeSkills) return actions
+  if (!includeSkills || game.variant === 'classic') return actions
   if (canUse(game, 'double')) {
     for (let i = 0; i < hidden.length; i++) {
       for (let j = i + 1; j < hidden.length; j++) {
@@ -208,7 +210,7 @@ export function legalActions(game: Game, includeSkills = true): Action[] {
 }
 
 function outcome(game: Game, deck: Piece[], last: Seat, occurrences: number): Result | null {
-  if (game.scores[last] >= WIN_SCORE) return { winner: last, reason: 'seals' }
+  if (game.variant !== 'classic' && game.scores[last] >= WIN_SCORE) return { winner: last, reason: 'seals' }
   const side = game.sides[game.turn]
   if (!deck.some(p => p.side === side) && !game.board.some(p => isPiece(p) && p.side === side)) {
     return { winner: last, reason: 'elimination' }
@@ -224,12 +226,18 @@ export function applyAction(match: Match, action: Action): Match {
   if (previous.result) throw new Error('對局已結束')
   if (!action || typeof action !== 'object' || Array.isArray(action)) throw new Error('無效的操作')
 
+  const variant = previous.variant ?? 'seals'
+  if (variant === 'classic' && (
+    ('second' in action && action.second !== undefined) || ('skill' in action && action.skill !== undefined)
+  )) {
+    throw new Error('經典模式無法使用棋術')
+  }
   const seat = previous.turn
   const turn = seat === 0 ? 1 : 0
   const board = previous.board.slice()
   const sides: Game['sides'] = [...previous.sides]
   const used: Game['used'] = [...previous.used]
-  const seals: Game['seals'] = [...previous.seals]
+  const seals = variant === 'classic' ? [] : [...previous.seals]
   const scores: Game['scores'] = [...previous.scores]
   let deck = match.deck
   let move: MoveRecord
@@ -287,7 +295,7 @@ export function applyAction(match: Match, action: Action): Match {
   const counts: Record<string, number> = reset ? {} : previous.repetitions ?? { [positionKey(previous)]: 1 }
   const occurrences = (counts[key] ?? 0) + 1
   const game: Game = {
-    board, sides, turn, used, seals, scores, quiet, history: [...previous.history, move], result: null,
+    variant, board, sides, turn, used, seals, scores, quiet, history: [...previous.history, move], result: null,
     repetitions: { ...counts, [key]: occurrences },
   }
   game.result = outcome(game, deck, seat, occurrences)

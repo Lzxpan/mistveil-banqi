@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { applyAction, createMatch, glyph, legalActions, type Action, type Game, type Match, type MoveRecord, type Piece, type Seat, type Skill } from './rules.ts'
+import { applyAction, createMatch, glyph, legalActions, nextSeal, PATHS, type Action, type Game, type Match, type MoveRecord, type Piece, type Seat, type Skill, type Variant } from './rules.ts'
 import type { Difficulty } from './ai.ts'
 import { diceLeader, endOfRoll, rollAgainstComputer } from './dice.ts'
 import {
@@ -29,6 +29,25 @@ export function formatMove(record: MoveRecord) {
     + (captured ? ' 吃' + sideName(captured) : '') + (claimed != null ? ' 奪印' : '')
 }
 
+// Reconstruct the active squares from the public log, including after undo
+// or reconnect. A double flip is one opportunity to explain the rule.
+export function firstSealFlip(game: Game, seat: Seat): number[] {
+  const last = game.history.at(-1)
+  if (game.variant === 'classic' || last?.seat !== seat || last.action.type !== 'flip') return []
+  const seals = PATHS.map(path => path[0])
+  for (const move of game.history) {
+    const a = move.action
+    if (move.claimed != null) {
+      const index = seals.indexOf(move.claimed)
+      if (index >= 0) seals[index] = nextSeal(index, move.claimed)
+    } else if (move.seat === seat && a.type === 'flip') {
+      const flipped = seals.filter(at => at === a.at || at === a.second)
+      if (flipped.length) return move === last ? flipped : []
+    }
+  }
+  return []
+}
+
 export function readValue<T>(key: string, fallback: T): T {
   try { return JSON.parse(localStorage.getItem('mist-' + key) ?? 'null') ?? fallback }
   catch { return fallback }
@@ -46,7 +65,7 @@ export function useSaved<T>(key: string, initial: T) {
 // Replay using the public log only. Fill in the unknown multiset to preserve
 // legal end states, then append actual draws in reverse chronological order.
 export function replay(game: Game, ply: number): Match {
-  const match = createMatch(game.history[0]?.seat ?? game.turn, () => 0)
+  const match = createMatch(game.history[0]?.seat ?? game.turn, () => 0, game.variant)
   const draws = game.history.flatMap(m => m.action.type !== 'flip' ? [] : m.secondPiece ? [m.piece, m.secondPiece] : [m.piece])
   for (const piece of draws) {
     const i = match.deck.findIndex(p => p.rank === piece.rank && p.side === piece.side)
@@ -60,6 +79,7 @@ type SoloView = {
   local: Local
   previous: Previous | null
   stats: Stats
+  classicStats: Stats
   ready: boolean
   busy: boolean
   practice: boolean
@@ -69,7 +89,7 @@ type SoloView = {
 
 export function useComputer(enabled: boolean) {
   const [view, setView] = useState<SoloView>(() => ({
-    local: freshGame(), previous: null, stats: blankStats(),
+    local: freshGame(), previous: null, stats: blankStats(), classicStats: blankStats(),
     ready: false, busy: false, practice: false, conflict: false, warning: '',
   }))
   // This ref also guards two commands dispatched before React can paint.
@@ -105,7 +125,7 @@ export function useComputer(enabled: boolean) {
         return
       }
       serial.current = data.serial
-      const metadata = { stats: data.stats, previous: data.previous }
+      const metadata = { stats: data.stats, classicStats: data.classicStats, previous: data.previous }
       if (page.practice || page.conflict || sameVersion(data.current, page.local)) {
         update(metadata)
       } else {
@@ -147,7 +167,7 @@ export function useComputer(enabled: boolean) {
       serial.current = data.serial
       update({
         local: session ?? data.current, practice: !!session, ready: true,
-        previous: data.previous, stats: data.stats,
+        previous: data.previous, stats: data.stats, classicStats: data.classicStats,
       })
     }).catch(() => {
       if (cancelled) return
@@ -173,7 +193,7 @@ export function useComputer(enabled: boolean) {
       serial.current = data.serial
       branch.current = null
       update({
-        local: data.current, previous: data.previous, stats: data.stats,
+        local: data.current, previous: data.previous, stats: data.stats, classicStats: data.classicStats,
         busy: false, practice: false, conflict: false,
         warning: latest.current.practice ? savePractice(null) : '',
       })
@@ -188,8 +208,8 @@ export function useComputer(enabled: boolean) {
     practiceFrom(branch.current ?? current.local)
   }, [practiceFrom])
 
-  const recordOnline = useCallback((id: string, key: keyof Totals) => {
-    void progress({ type: 'online', id, key }).then(({ changed }) => {
+  const recordOnline = useCallback((id: string, key: keyof Totals, variant: Variant) => {
+    void progress({ type: 'online', id, key, variant }).then(({ changed }) => {
       if (changed) notifyTabs()
       return refresh()
     }).catch(() => update({ warning: '無法儲存線上戰績，請確認瀏覽器允許儲存資料。' }))
@@ -214,9 +234,9 @@ export function useComputer(enabled: boolean) {
       if (conflict) {
         // Offer the attempted position as a private branch only if chosen.
         branch.current = next
-        update({ busy: false, conflict: true, previous: data.previous, stats: data.stats })
+        update({ busy: false, conflict: true, previous: data.previous, stats: data.stats, classicStats: data.classicStats })
       } else {
-        update({ local: data.current, busy: false, warning: '', previous: data.previous, stats: data.stats })
+        update({ local: data.current, busy: false, warning: '', previous: data.previous, stats: data.stats, classicStats: data.classicStats })
         notifyTabs()
       }
     } catch {
@@ -240,7 +260,7 @@ export function useComputer(enabled: boolean) {
     const first = diceLeader(dice)
     if (first == null) return
     const timer = window.setTimeout(() => {
-      if (active.current) void commit(local, current => ({ ...current, opening: false, match: createMatch(first) }))
+      if (active.current) void commit(local, current => ({ ...current, opening: false, match: createMatch(first, undefined, current.match.game.variant) }))
     }, Math.max(0, endOfRoll(dice) - Date.now()))
     return () => window.clearTimeout(timer)
   }, [local, playing, opening, dice, commit])
@@ -272,7 +292,9 @@ export function useComputer(enabled: boolean) {
       ...current, nextLevel: difficulty, level: view.practice || beforeFirstRoll(current) ? difficulty : current.level,
     }))
   }
-  const restart = () => { void commit(local, () => freshGame(nextLevel)) }
+  const restart = (variant: Variant = game.variant ?? 'seals') => {
+    void commit(local, () => freshGame(nextLevel, variant))
+  }
 
   useEffect(() => {
     if (opening || !playing || game.turn !== 1 || game.result) return
@@ -302,6 +324,6 @@ export function useComputer(enabled: boolean) {
   return {
     game, id: local.id, dice, opening, level, nextLevel, legacy: local.legacy,
     ready, busy, conflict, practice: view.practice, previous: view.previous, warning: view.warning,
-    stats: view.stats, roll, play, undo, resign, restart, setLevel, keepPractice, loadLatest, recordOnline,
+    stats: view.stats, classicStats: view.classicStats, roll, play, undo, resign, restart, setLevel, keepPractice, loadLatest, recordOnline,
   }
 }

@@ -1,7 +1,7 @@
 {
   "name": "mist-banqi",
   "private": true,
-  "version": "1.2.0",
+  "version": "1.3.0",
   "type": "module",
   "engines": {
     "node": ">=22.18"
@@ -14,6 +14,8 @@
     "test": "node --import tsx --test tests/*.test.ts",
     "test:ui": "node tests/browser.mjs",
     "test:progress": "node tests/progress.mjs",
+    "test:variants": "node tests/variants.mjs",
+    "test:audio": "node tests/audio.mjs",
     "benchmark": "node scripts/benchmark.mjs",
     "standalone": "npm run build && node scripts/standalone.mjs"
   },

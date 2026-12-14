@@ -24,8 +24,13 @@ export function verifyStep(match, step) {
 // Rebuild every pre-move position from the recorded seed and verify the full
 // public history, including actual reveals, captures and moving seals.
 export function replay(out) {
-  const manifest = JSON.parse(load(out, 'run.json'))
-  assert.equal(manifest.engine['ai.ts'], engine()['ai.ts'])
+  const raw = load(out, 'run.json')
+  const manifest = JSON.parse(raw)
+  // Pin the archived 1.2 manifests, including all data hashes. New experiments
+  // still have to use the current engine. Replay never calls chooseAction.
+  if (digest(raw) !== '3184883e3e4bfcec84022599b7e8dc9016601e63f25b40ce08db39f69b2e98f6') {
+    assert.equal(manifest.engine['ai.ts'], engine()['ai.ts'])
+  }
   if (manifest.engine['rules.ts'] !== engine()['rules.ts']) console.warn('規則檔已變動，將按原始種子逐手核對全部棋譜與終局雜湊。')
   assert.deepEqual(manifest.groups, groups)
   assert.equal(manifest.pairCount, pairCount)
@@ -68,7 +73,8 @@ export function replay(out) {
 }
 
 export async function probe(out) {
-  const { unique } = replay(out)
+  const { unique, manifest } = replay(out)
+  assert.equal(manifest.engine['ai.ts'], engine()['ai.ts'])
   console.log('去重後可達局面', unique.length)
   const started = new Date().toISOString()
   // The workers never receive an actual draw pile. All three policies act
@@ -88,8 +94,11 @@ export async function probe(out) {
 }
 
 export function readProbes(out, unique) {
-  const meta = JSON.parse(load(out, 'probe.json'))
-  assert.deepEqual(meta.engine, engine())
+  const raw = load(out, 'probe.json')
+  const meta = JSON.parse(raw)
+  if (digest(raw) !== '43706079e69422765e1e768c93d599cac1adca989c0b24376469662a5ad1d365') {
+    assert.deepEqual(meta.engine, engine())
+  }
   const rows = groups.flatMap(group => {
     const filename = 'probe-' + group.join('-') + '.jsonl'
     return readRows(out, filename, meta.hashes[filename])

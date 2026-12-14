@@ -1,6 +1,8 @@
 import { useEffect, useState, type CSSProperties, type ReactNode } from 'react'
 import { HEIGHT, WIDTH, glyph, isPiece, nextSeal, type Game } from '../game/rules.ts'
 import { position, sideName } from '../game/table.ts'
+import type { Threat } from './Variants.tsx'
+import { playSound } from '../audio.ts'
 import './seals.css'
 
 const files = Array.from({ length: WIDTH }, (_, i) => position(i)[0])
@@ -28,13 +30,16 @@ interface Props {
   sources?: number[]
   onCell?: (at: number) => void
   mini?: boolean
+  threat?: Threat
+  onPreview?: () => void
   children?: ReactNode
 }
-export function Board({ game, chosen, options = [], sources = [], onCell, mini, children }: Props) {
+export function Board({ game, chosen, options = [], sources = [], onCell, mini, children, threat, onPreview }: Props) {
   const [focus, setFocus] = useState(0)
   const [preview, setPreview] = useState<number | null>(null)
   const rolling = !!children
   const destinations = game.seals.map((at, path) => nextSeal(path, at))
+  useEffect(() => { if (threat) setPreview(null) }, [threat])
   // Replay follows the selected route through time. On the live board a move ends the preview.
   useEffect(() => {
     if (!mini) setPreview(null)
@@ -70,13 +75,14 @@ export function Board({ game, chosen, options = [], sources = [], onCell, mini, 
         const mark = game.history.length > 0 && moved
         const swapped = i === from && magic === 'swap'
         const description = isPiece(cell) ? sideName(cell) : cell === null ? '空格' : '暗子'
-        const classes = ['square', seal && 'sealed', currentSeal && 'route-current', nextSpot && 'route-next',
+        const marker = threat?.from === i ? '來源' : threat?.to === i ? '奪印' : ''
+        const classes = ['square', threat?.from === i && 'threat-from', threat?.to === i && 'threat-to', seal && 'sealed', currentSeal && 'route-current', nextSpot && 'route-next',
           mark && 'latest', i === from && 'origin',
           active && 'chosen', target && 'available', sources.includes(i) && 'source', isPiece(cell) && 'open'].filter(Boolean).join(' ')
         const motion = mini ? '' : swapped ? 'moving' : !mark ? '' : a?.type === 'flip' ? 'flipping' : 'moving'
         const origin = swapped ? to! : from
         const style = { '--dx': origin % 8 - i % 8, '--dy': Math.floor(origin / 8) - Math.floor(i / 8) } as CSSProperties
-        return <button type="button" className={classes} key={i} aria-label={position(i) + ' ' + description + (seal ? ' 靈印' : '') + (target ? ' 可選' : '') + (nextSpot ? ' 下一印' : '')}
+        return <button type="button" className={classes} key={i} aria-label={position(i) + ' ' + description + (seal ? ' 靈印' : '') + (target ? ' 可選' : '') + (nextSpot ? ' 下一印，尚未生效' : '') + (marker ? ' 對手威脅' + marker : '')}
           data-at={i} disabled={mini} aria-disabled={!onCell} aria-pressed={active} onClick={() => onCell?.(i)}
           tabIndex={!mini && i === focus ? 0 : -1} onFocus={() => setFocus(i)}
           onKeyDown={e => {
@@ -101,7 +107,8 @@ export function Board({ game, chosen, options = [], sources = [], onCell, mini, 
               {Array.from({length:12}, (_, n) => <i key={n} style={{transform:'rotate(' + n * 30 + 'deg)'}}/>)}
             </span>}
           {seal && <span className="seal-sign"><Jewel lit/></span>}
-          {nextSpot && <span className="next-seal" aria-hidden="true"/>}
+          {nextSpot && <><span className="next-seal" aria-hidden="true"/><span className="future-label">尚未生效</span></>}
+          {marker && <span className="threat-marker" aria-hidden="true">{marker}</span>}
           {target && <span className="target"/>}
         </button>
       })}
@@ -110,11 +117,15 @@ export function Board({ game, chosen, options = [], sources = [], onCell, mini, 
   </div>
   return <>
     {board}
-    {!rolling && <div className="seal-routes" role="group" aria-label="靈印移動路線">
+    {!rolling && game.variant !== 'classic' && <div className="seal-routes" role="group" aria-label="靈印移動路線">
       <span>看下一印</span>
       {game.seals.map((at, path) =>
         <button key={path} type="button" aria-pressed={preview === path}
-          onClick={() => setPreview(preview === path ? null : path)}>
+          onClick={() => {
+            onPreview?.()
+            if (preview !== path) playSound('preview')
+            setPreview(preview === path ? null : path)
+          }}>
           {position(at)} → {position(destinations[path])}
         </button>)}
     </div>}

@@ -1,6 +1,6 @@
 import type { DiceState } from '../protocol.ts'
 import type { Difficulty } from './ai.ts'
-import { createMatch, RANKS, type Game, type Match, type Piece } from './rules.ts'
+import { createMatch, RANKS, type Game, type Match, type Piece, type Variant } from './rules.ts'
 
 export type Totals = { win: number, draw: number, lose: number }
 export type Stats = Record<Difficulty | 'legacy' | 'online', Totals>
@@ -19,6 +19,7 @@ export type Progress = {
   current: Local
   previous: Previous | null
   stats: Stats
+  classicStats: Stats
   // Also changes on online results, which do not invalidate a solo move.
   serial: number
 }
@@ -37,9 +38,9 @@ function uniqueId() {
   return Array.from(bytes, n => n.toString(16).padStart(2, '0')).join('')
 }
 
-export function freshGame(level: Difficulty = 'normal'): Local {
+export function freshGame(level: Difficulty = 'normal', variant: Variant = 'seals'): Local {
   return {
-    id: uniqueId(), revision: 0, match: createMatch(), opening: true,
+    id: uniqueId(), revision: 0, match: createMatch(0, undefined, variant), opening: true,
     dice: { attempt: 1, rolls: [null, null] }, level, nextLevel: level, legacy: false,
   }
 }
@@ -72,7 +73,9 @@ function validMatch(match: Match) {
     Array.isArray(match.deck) && match.deck.length === game.board.filter(c => c === 'hidden').length &&
     match.deck.every(validPiece) && Array.isArray(game.history) &&
     game.history.every(m => m?.action && (m.action.type === 'flip' || m.action.type === 'move') && validPiece(m.piece)) &&
-    [game.seals, game.scores, game.used, game.sides].every(a => Array.isArray(a) && a.length === 2) &&
+    (game.variant === undefined || game.variant === 'seals' || game.variant === 'classic') &&
+    Array.isArray(game.seals) && game.seals.length === (game.variant === 'classic' ? 0 : 2) &&
+    [game.scores, game.used, game.sides].every(a => Array.isArray(a) && a.length === 2) &&
     game.used.every(Array.isArray)
 }
 
@@ -148,7 +151,7 @@ function migrate(results: IDBObjectStore): Progress {
   for (const id of ids) if (typeof id === 'string') results.put(true, id)
   const previous = current.match.game.result ? previousOf(current) : null
   if (previous) results.put(true, current.id)
-  return { current, previous, stats, serial: 0 }
+  return { current, previous, stats, classicStats: blankStats(), serial: 0 }
 }
 
 function openDatabase(): Promise<IDBDatabase> {
@@ -170,7 +173,7 @@ function openDatabase(): Promise<IDBDatabase> {
 
 type Command =
   | { type: 'save', expected: Local, next: Local }
-  | { type: 'online', id: string, key: keyof Totals }
+  | { type: 'online', id: string, key: keyof Totals, variant: Variant }
 
 export type Snapshot = { data: Progress, conflict: boolean, changed: boolean }
 
@@ -192,6 +195,8 @@ export async function progress(command?: Command): Promise<Snapshot> {
         try {
           const data: Progress = read.result ?? migrate(results)
           if (!validLocal(data.current)) throw new Error('無法讀取正式存檔')
+          // v1.2 saves and any still-open tabs have only the original statistics.
+          data.classicStats ??= blankStats()
           if (!read.result) saves.add(data, 'main')
           snapshot = { data, conflict: false, changed: false }
           if (!command) return
@@ -226,7 +231,9 @@ export async function progress(command?: Command): Promise<Snapshot> {
             try {
               if (counted.result === undefined) {
                 results.add(true, id)
-                data.stats[category][key]++
+                const variant = command.type === 'online' ? command.variant : data.current.match.game.variant
+                const stats = variant === 'classic' ? data.classicStats : data.stats
+                stats[category][key]++
               } else if (command.type === 'online') return
               persist()
             } catch { tx.abort() }

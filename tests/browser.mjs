@@ -233,7 +233,7 @@ try {
   await a.locator('dialog .option').last().click()
   await button(a,'電腦難度 高階').waitFor()
   await click(a,'對局設定')
-  await a.getByRole('switch',{name:'古琴配樂'}).click()
+  await a.getByRole('switch',{name:'背景配樂'}).click()
   await click(a,'關閉')
   const soloFirst = await startSolo(a)
   const edge = await square(a,7).locator('.face').count() ? 15 : 7

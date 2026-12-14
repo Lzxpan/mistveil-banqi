@@ -1,12 +1,14 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { Check, ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight, Copy, Link2, LoaderCircle, Swords, Users, X } from 'lucide-react'
-import { glyph, PATHS, RANKS, type Game, type Result, type Seat, type Side, type Skill } from '../game/rules.ts'
+import { glyph, PATHS, RANKS, type Game, type Result, type Seat, type Side, type Skill, type Variant } from '../game/rules.ts'
 import { formatMove, opposite, position, replay, skillIds, spells, useSaved, levels } from '../game/table.ts'
 import type { Stats } from '../game/storage.ts'
 import type { DiceState } from '../protocol.ts'
 import { DiceSummary } from './Dice.tsx'
 import { type useRoom } from '../useRoom.ts'
 import { Board, Jewel } from './Board.tsx'
+import { tracks, type Track } from '../audio.ts'
+import { VariantPicker, variants } from './Variants.tsx'
 import { SearchStatus } from './Online.tsx'
 
 type Network = ReturnType<typeof useRoom>
@@ -36,8 +38,8 @@ export function SpellIcon({ skill }: { skill: Skill }) {
   return <span aria-hidden="true" className={'spell-art ' + skill}/>
 }
 
-export function Rules() {
-  const [tab, set] = useState(0)
+export function Rules({ variant }: { variant: Variant }) {
+  const [tab, set] = useState(variant === 'classic' ? 1 : 0)
   return <>
     <div className="tabs">{['奪印與棋術', '暗棋規則', '對局方式'].map((t, i) =>
       <button key={t} aria-pressed={tab === i} onClick={() => set(i)}>{t}</button>)}</div>
@@ -53,10 +55,12 @@ export function Rules() {
         <h3>三種棋術，每人每局各一次</h3>
         <p>首翻定色後，點棋術再選棋子。移形與踏風也能先選己方明子。落子前再點一次棋術可取消，完成施術才算一手。</p>
         {skillIds.map(s => <div className="skill-help" key={s}><SpellIcon skill={s}/><div><b>{spells[s].title}</b>　{spells[s].info}</div></div>)}
-        <p>雙照能探明印格，但翻棋不奪印。移形奪印後，留心敵方明子可能用踏風斜吃。點對手名牌下的棋術可查看說明。</p>
+        <p>雙照能探明印格，但翻棋不奪印。移形奪印後，留心敵方明子可能用踏風斜吃。點對手名牌下的棋術可查看說明。對手已有兩印時，展開警示即可點選當前公開盤面上的奪印路線，查看來源和目標。</p>
       </> : tab === 1 ? <>
+        <h3>經典暗棋</h3>
+        <p>經典局只靠翻棋、移動和吃子取勝，沒有靈印與棋術。下列走吃規則適用於兩種玩法。</p>
         <h3>首翻定色</h3>
-        <p>先手翻到哪一色，就代表該方。雙方輪流行動，每手可以翻任一暗子、移動一枚己方明子、吃子，或施展一種棋術。</p>
+        <p>先手翻到哪一色，就代表該方。雙方輪流行動，每手可以翻任一暗子、移動一枚己方明子或吃子。奪印局還能施展棋術。</p>
         <h3>上下左右移動一格</h3>
         <p>一般棋子可走到空格，或吃掉相鄰且同級、較低階的敵方明子。由大至小排列如下。</p>
         {(['red', 'black'] as const).map(side => <div className={'ranks ' + side} key={side}>
@@ -64,14 +68,14 @@ export function Rules() {
         </div>)}
         <p><b>兵、卒</b> 可以吃對方的將、帥。將、帥不能吃對方的卒、兵。</p>
         <p><b>炮、砲</b> 平時走一格。吃子必須沿橫或直線，隔著恰好一枚明子或暗子，可跨空格吃掉任何階級的敵方明子。</p>
-        <h3>勝負與和局</h3><p>奪得三印、吃光敵子，或令對方無棋可走即獲勝。相同局面且同方行棋出現三次，或連續 60 手未吃子也未翻棋，判為和局。</p>
+        <h3>勝負與和局</h3><p>吃光敵子或令對方無棋可走即獲勝。奪印局也可先集滿三印獲勝。相同局面且同方行棋出現三次，或連續 60 手未吃子也未翻棋，判為和局。</p>
       </> : <>
         <h3>電腦對戰</h3>
         <p>點「開始擲骰」後，你和電腦各擲兩顆六面骰，總點數較高的一方先手。同點再點「重新擲骰」。行棋不限時間。第一次擲骰即鎖定難度，此後調整將於下一局生效。</p>
         <p>悔棋會撤回你最近一手和電腦的回應，先手不變。棋局自動存在這個瀏覽器。若其他分頁已更新進度，可載入最新對局或保留本頁練習。練習局可隨時調整難度，不計戰績。</p>
         <p>「上一局」保留最近一次結束的正式電腦對戰，包含認輸。中途重開、練習及線上對戰都不會取代它。</p>
         <h3>線上對戰</h3>
-        <p>快速配對會尋找同版本的對手。要和指定朋友下棋，請建立好友房，分享房號或邀請連結。</p>
+        <p>快速配對只會找相同玩法的對手。好友房由房主選擇玩法。要和指定朋友下棋，請建立好友房，分享房號或邀請連結。</p>
         <p>第一局雙方各自點「開始擲骰」，兩顆骰子總點數高的一方先手。同點時雙方都要再擲一次。起手骰可在棋譜查看。原房再戰時改由雙方選先後手，同選則抽籤。</p>
         <p>從擲骰到結算都能聊天，聊天時不會暫停倒數。再戰會清空聊天。</p>
         <p>每手限時 60 秒，逾時判負。暫時離線有 30 秒可接回，行棋倒數仍會繼續。主動離房視為認輸。對方提和時繼續落子即為婉拒。</p>
@@ -82,19 +86,43 @@ export function Rules() {
   </>
 }
 
-export const defaults = { sound: true, music: false, hints: true, motion: !window.matchMedia('(prefers-reduced-motion: reduce)').matches }
-export function Settings({ prefs, update, stats }: {
-  prefs: typeof defaults, update: (s: typeof defaults) => void, stats: Stats
+export const defaults = {
+  sound: true, music: true, hints: true, motion: !window.matchMedia('(prefers-reduced-motion: reduce)').matches,
+  track: 'guqin' as Track, sfxLevel: 80, musicLevel: 50,
+}
+export function Settings({ prefs, update, stats, classicStats, variant }: {
+  prefs: typeof defaults, update: (s: typeof defaults) => void, stats: Stats, classicStats: Stats, variant: Variant,
 }) {
-  const labels: Record<keyof typeof defaults, string> = { sound: '對局音效', music: '古琴配樂', hints: '標示可走位置', motion: '動態效果' }
-  return <>
-    {(Object.keys(labels) as (keyof typeof defaults)[]).map(k =>
-      <button key={k} className="option" role="switch" aria-checked={prefs[k]} onClick={() => update({ ...prefs, [k]: !prefs[k] })}>
-        {labels[k]} <span className="switch"/>
-      </button>)}
+  const [group, setGroup] = useState(variant)
+  const labels = { sound: '對局音效', music: '背景配樂', hints: '標示可走位置', motion: '動態效果' }
+  const toggle = (key: keyof typeof labels) =>
+    <button className="option" role="switch" aria-checked={prefs[key]} onClick={() => update({ ...prefs, [key]: !prefs[key] })}>
+      {labels[key]} <span className="switch"/>
+    </button>
+  const volume = (key: 'sfxLevel' | 'musicLevel', title: string) =>
+    <label className="volume">{title}
+      <input type="range" aria-label={title} min="0" max="100" value={prefs[key]}
+        onChange={e => update({ ...prefs, [key]: Number(e.target.value) })}/>
+      <span>{prefs[key]}%</span>
+    </label>
+  return <div className="settings">
+    {toggle('sound')}
+    {volume('sfxLevel', '音效音量')}
+    {toggle('music')}
+    <label className="track">配樂曲目
+      <select aria-label="配樂曲目" value={prefs.track} onChange={e => update({ ...prefs, track: e.target.value as Track, music: true })}>
+        {Object.entries(tracks).map(([key, title]) => <option key={key} value={key}>{title}</option>)}
+      </select>
+    </label>
+    {volume('musicLevel', '配樂音量')}
+    <p className="ensemble">古琴、古箏、琵琶、揚琴、洞簫、笛子、二胡、笙、堂鼓與木魚合奏</p>
+    {toggle('hints')}
+    {toggle('motion')}
     <h3>本機戰績</h3>
+    <VariantPicker value={group} change={setGroup} label="戰績玩法"/>
     {(['easy', 'normal', 'hard', 'legacy', 'online'] as const).map(k => {
-      const { win, lose, draw } = stats[k]
+      if (k === 'legacy' && group === 'classic') return null
+      const { win, lose, draw } = (group === 'classic' ? classicStats : stats)[k]
       const total = win + lose + draw
       const label = k === 'online' ? '線上對戰' : k === 'legacy' ? '未分級' : levels[k]
       return <p key={k} className="stats" data-category={k}>
@@ -103,7 +131,7 @@ export function Settings({ prefs, update, stats }: {
       </p>
     })}
     <p className="minor">勝率以勝局除以總局數，包含和局。舊版電腦戰績列為未分級，練習局不列入。</p>
-  </>
+  </div>
 }
 
 function Captured({ game, side }: { game: Game, side: Side }) {
@@ -115,6 +143,7 @@ function Captured({ game, side }: { game: Game, side: Side }) {
 export function HistoryPanel({ game, seat, dice, label }: {
   game: Game, seat: Seat, dice: DiceState | null, label: string,
 }) {
+  const classic = game.variant === 'classic'
   const n = game.history.length
   const finalMove = game.result && ['seals', 'elimination', 'blocked'].includes(game.result.reason)
   const [ply, set] = useState(n)
@@ -122,8 +151,8 @@ export function HistoryPanel({ game, seat, dice, label }: {
   const current = board.history.at(-1)
   return <>
     <div className="replay-title">
-      <span>{label}</span>
-      {game.result && <b>{resultText(game.result, seat)} · {game.scores[seat]} 比 {game.scores[opposite(seat)]}</b>}
+      <span>{variants[game.variant ?? 'seals']} · {label}</span>
+      {game.result && <b>{resultText(game.result, seat)}{!classic && <> · {game.scores[seat]} 比 {game.scores[opposite(seat)]}</>}</b>}
     </div>
     {dice ? <DiceSummary dice={dice} seat={seat}/> :
       <p className="center">{(game.history[0]?.seat ?? game.turn) === seat ? '我方先手' : '對手先手'}</p>}
@@ -138,7 +167,7 @@ export function HistoryPanel({ game, seat, dice, label }: {
     <input type="range" aria-label="棋譜進度" min={0} max={n} value={ply} onChange={e => set(Number(e.target.value))} disabled={!n}/>
     {game.result && n > 0 && <button className="jump" onClick={() => set(n)}>{finalMove ? '跳到決勝手' : '跳到最後一手'}</button>}
     <p className="center">{current ? (current.seat === seat ? '我方' : '對手') + ' · ' + formatMove(current) : '開局 · 尚未翻棋'}</p>
-    {([seat, opposite(seat)]).map(s => <div key={s} className="replay-skills">
+    {!classic && ([seat, opposite(seat)]).map(s => <div key={s} className="replay-skills">
       <b>{s === seat ? '我方' : '對手'}靈印　{board.scores[s]}</b>
       <span>已用　{board.used[s].map(spell => spells[spell].title).join('、') || '無'}</span>
     </div>)}
@@ -146,7 +175,8 @@ export function HistoryPanel({ game, seat, dice, label }: {
   </>
 }
 
-export function Lobby({ net, invite }: { net: Network, invite: string }) {
+export function Lobby({ net, invite, initial }: { net: Network, invite: string, initial: Variant }) {
+  const [variant, setVariant] = useState(initial)
   const [name, setName] = useSaved('nickname', '')
   const [code, setCode] = useState(invite)
   const [copied, setCopied] = useState('')
@@ -165,6 +195,7 @@ export function Lobby({ net, invite }: { net: Network, invite: string }) {
   </div>
   if (connecting || reconnecting || room) return <div className="wait center">
     <LoaderCircle className="spinner"/>
+    {room && <p className="room-variant">{variants[room.variant]}</p>}
     {reconnecting || connecting || !room ? <h3>{reconnecting ? '正在重新連線' : '正在連線'}</h3> : <SearchStatus mode={room.mode}/>}
     {room?.mode === 'private' && <>
       <p>分享房號或邀請連結，棋友加入後即可擲骰。</p>
@@ -175,15 +206,16 @@ export function Lobby({ net, invite }: { net: Network, invite: string }) {
     <button className="secondary" onClick={net.leave}>{room?.mode === 'match' ? '取消配對' : '取消等候'}</button>
   </div>
   return <div className="lobby">
+    <VariantPicker value={variant} change={setVariant}/>
     <label>你的暱稱<input value={name} maxLength={12} placeholder="棋友（選填）" autoComplete="nickname" onChange={e => setName(e.target.value)}/></label>
-    <button className="primary" onClick={() => send({ type: 'match', name })}><Swords/>快速配對</button>
+    <button className="primary" onClick={() => send({ type: 'match', name, variant })}><Swords/>快速配對</button>
     <div className="divide">或邀請好友</div>
-    <button className="secondary" onClick={() => send({ type: 'create', name })}><Users/>建立好友房</button>
+    <button className="secondary" onClick={() => send({ type: 'create', name, variant })}><Users/>建立好友房</button>
     <form onSubmit={e => { e.preventDefault(); send({ type: 'join', name, code }) }}>
       <input aria-label="房號" placeholder="輸入 6 碼房號" maxLength={6} autoComplete="off" value={code} onChange={e => setCode(e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, ''))}/>
       <button className={code.length === 6 ? 'primary' : 'secondary'} disabled={code.length !== 6} type="submit">加入房間</button>
     </form>
-    <p className="center minor">第一局擲骰決定先手，每手 60 秒。<br/>配對成功即可與對手聊天。</p>
+    <p className="center minor">快速配對限相同玩法，加入好友房依房主設定。<br/>首局擲骰定先手，每手 60 秒。</p>
   </div>
 }
 

@@ -1,7 +1,7 @@
 import { randomBytes, randomInt } from 'node:crypto'
 import { WebSocket, type WebSocketServer } from 'ws'
 import { diceLeader, endOfRoll } from '../src/game/dice.ts'
-import { applyAction, createMatch, type Match, type Result, type Seat } from '../src/game/rules.ts'
+import { applyAction, createMatch, type Match, type Result, type Seat, type Variant } from '../src/game/rules.ts'
 import {
   DICE_MS, PROTOCOL, RECONNECT_MS, ROOM_ALPHABET, TURN_MS,
   type ChatMessage, type ClientMessage, type DiceState, type Preference, type RoomPlayer, type RoomState, type ServerMessage,
@@ -26,6 +26,7 @@ interface Player {
 interface Room {
   code: string
   mode: RoomState['mode']
+  variant: Variant
   players: [Player, Player | null]
   match: Match | null
   round: number
@@ -71,7 +72,7 @@ function broadcast(room: Room, now: number, historyFor?: Seat) {
     if (!player?.socket) continue
     // Keep the draw pile and both sockets private. Only the recipient gets a resume token.
     send(player.socket, {
-      type: 'state', code: room.code, seat, token: player.token, mode: room.mode,
+      type: 'state', code: room.code, seat, token: player.token, mode: room.mode, variant: room.variant,
       players: [publicPlayer(host, 0), guest ? publicPlayer(guest, 1) : null],
       preference: player.preference, opponentReady: room.players[other(seat)]?.preference != null,
       ...(historyFor === seat ? { chat: room.chat } : {}),
@@ -109,7 +110,7 @@ function startIfReady(room: Room, now: number): boolean {
     if (!a.preference || !b.preference) return false
     first = a.preference === b.preference ? randomInt(2) as Seat : a.preference === 'first' ? 0 : 1
   }
-  room.match = createMatch(first, () => randomInt(2 ** 32) / 2 ** 32)
+  room.match = createMatch(first, () => randomInt(2 ** 32) / 2 ** 32, room.variant)
   room.deadline = now + TURN_MS
   room.expires = Infinity
   return true
@@ -212,10 +213,11 @@ export function attachRooms(wss: WebSocketServer, clock = Date.now, rollDie = ()
     broadcast(room, now)
   }
 
-  function queuedRoom(now: number, exclude?: Room) {
+  function queuedRoom(now: number, variant: Variant, exclude?: Room) {
     for (const candidate of rooms.values()) {
-      if (candidate !== exclude && candidate.mode === 'match' && candidate.players[0].socket?.readyState === WebSocket.OPEN &&
-          !candidate.players[1] && checkTime(candidate, now)) return candidate
+      if (candidate !== exclude && candidate.mode === 'match' && candidate.variant === variant &&
+          candidate.players[0].socket?.readyState === WebSocket.OPEN && !candidate.players[1] &&
+          checkTime(candidate, now)) return candidate
     }
   }
 
@@ -230,11 +232,23 @@ export function attachRooms(wss: WebSocketServer, clock = Date.now, rollDie = ()
     if (msg.type !== 'join' && msg.type !== 'resume' && msg.type !== 'create' && msg.type !== 'match') {
       return error(socket, '請先建立或加入房間。')
     }
-    if (msg.version !== PROTOCOL) return error(socket, '遊戲版本已更新，請重新整理頁面再連線。')
+    // v3 shares the dice, move and chat protocol but only understands seals.
+    const legacy = msg.version === 3
+    if (!legacy && msg.version !== PROTOCOL) return error(socket, '遊戲版本已更新，請重新整理頁面再連線。')
+    const update = '經典暗棋需要新版遊戲，請重新整理頁面更新。'
+    let variant: Variant = 'seals'
+    if (msg.type === 'create' || msg.type === 'match') {
+      if (msg.variant !== undefined && msg.variant !== 'classic' && msg.variant !== 'seals') {
+        return error(socket, '請選擇有效的對戰玩法。')
+      }
+      variant = msg.variant ?? 'seals'
+      if (legacy && variant === 'classic') return error(socket, update)
+    }
     let room: Room | undefined
     if (msg.type === 'join' || msg.type === 'resume') {
       if (typeof msg.code === 'string') room = rooms.get(msg.code.trim().toUpperCase())
       if (!room || !checkTime(room, now)) return error(socket, '找不到房間，請確認房號或重新開房。')
+      if (legacy && room.variant === 'classic') return error(socket, update)
       if (msg.type === 'resume') {
         const seat = SEATS.find(s => room!.players[s]?.token === msg.token)
         const player = seat != null ? room.players[seat] : null
@@ -246,7 +260,7 @@ export function attachRooms(wss: WebSocketServer, clock = Date.now, rollDie = ()
         player.socket = socket
         player.reconnectUntil = null
         // A new search might have started while this unpaired player was offline.
-        const waiting = room.mode === 'match' && !room.players[1] ? queuedRoom(now, room) : undefined
+        const waiting = room.mode === 'match' && !room.players[1] ? queuedRoom(now, room.variant, room) : undefined
         if (waiting) {
           rooms.delete(room.code)
           return pair(waiting, player, now)
@@ -260,7 +274,7 @@ export function attachRooms(wss: WebSocketServer, clock = Date.now, rollDie = ()
       if (room.players[1]) return error(socket, '房間已滿。')
       if (room.players[0].socket?.readyState !== WebSocket.OPEN) return error(socket, '房主暫時離線，請稍後再試。')
     } else if (msg.type === 'match') {
-      room = queuedRoom(now)
+      room = queuedRoom(now, variant)
     }
     if (room) return pair(room, newPlayer(socket, msg.name), now)
     if (rooms.size >= 2000) return error(socket, '目前房間已滿，請稍後再試。')
@@ -269,7 +283,7 @@ export function attachRooms(wss: WebSocketServer, clock = Date.now, rollDie = ()
       code = Array.from({ length: 6 }, () => ROOM_ALPHABET[randomInt(ROOM_ALPHABET.length)]).join('')
     } while (rooms.has(code))
     room = {
-      code, mode: msg.type === 'match' ? 'match' : 'private',
+      code, mode: msg.type === 'match' ? 'match' : 'private', variant,
       players: [newPlayer(socket, msg.name), null], match: null,
       chat: [], round: 0, dice: null, deadline: null, drawOffer: null,
       expires: msg.type === 'match' ? Infinity : now + IDLE_MS,

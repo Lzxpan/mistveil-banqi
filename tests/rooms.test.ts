@@ -55,10 +55,11 @@ async function setup(t: TestContext, faces = [6, 4, 1, 5]) {
     }
   }
 
-  async function pair() {
+  async function pair(variant?: RoomState['variant']) {
     const [a, b] = await Promise.all([connect(), connect()])
-    a.send({ type: 'create', name: '棋手甲', version: PROTOCOL })
+    a.send({ type: 'create', name: '棋手甲', version: PROTOCOL, variant })
     const waiting = await a.state()
+    assert.equal(waiting.variant, variant ?? 'seals')
     assert.equal(waiting.game, null)
     assert.equal(waiting.dice, null)
     assert.equal(waiting.round, 0)
@@ -72,6 +73,7 @@ async function setup(t: TestContext, faces = [6, 4, 1, 5]) {
     assert.equal(second.seat, 1)
     assert.deepEqual(second.chat, [])
     for (const state of [first, second]) {
+      assert.equal(state.variant, waiting.variant)
       assert.equal(state.game, null)
       assert.equal(state.deadline, null)
       assert.equal(state.round, 1)
@@ -85,8 +87,8 @@ async function setup(t: TestContext, faces = [6, 4, 1, 5]) {
     return { a, b, first, second }
   }
 
-  async function duel() {
-    const { a, b } = await pair()
+  async function duel(variant?: RoomState['variant']) {
+    const { a, b } = await pair(variant)
     a.send(roll)
     const [self, opponent] = await Promise.all([a.state(), b.state()])
     assert.deepEqual(self.dice, { attempt: 1, rolls: [{ faces: [6, 4], at: time }, null] })
@@ -102,6 +104,9 @@ async function setup(t: TestContext, faces = [6, 4, 1, 5]) {
     time += DICE_MS
     const [first, second] = await Promise.all([a.state(), b.state()])
     assert.equal(first.game?.turn, 0)
+    assert.equal(first.game?.variant, variant ?? 'seals')
+    assert.equal(first.variant, first.game?.variant)
+    assert.equal(second.variant, first.variant)
     assert.deepEqual(first.dice, last.dice)
     assert.deepEqual(second.dice, last.dice)
     assert.equal(first.deadline, time + TURN_MS)
@@ -423,12 +428,12 @@ test('快速配對與私房隔離，連線搜尋可超過九十秒，私人閒�
   assert.equal(result.deadline, result.now + TURN_MS)
 })
 
-test('缺少版本、舊版及未知版本都無法開房、加入、配對或接管座位', limit, async t => {
+test('缺少版本、v2 以下及未知版本都無法開房、加入、配對或接管座位', limit, async t => {
   const { connect } = await setup(t)
   const [a, b] = await Promise.all([connect(), connect()])
   a.send({ type: 'create', version: PROTOCOL })
   const { code, token } = await a.state()
-  for (const version of [undefined, PROTOCOL - 1, PROTOCOL + 1]) {
+  for (const version of [undefined, 1, 2, PROTOCOL + 1]) {
     for (const request of [
       { type: 'create' }, { type: 'match' }, { type: 'join', code }, { type: 'resume', code, token },
     ] as const) {
@@ -439,6 +444,136 @@ test('缺少版本、舊版及未知版本都無法開房、加入、配對或�
   b.send({ type: 'join', code, version: PROTOCOL })
   assert.equal((await b.state()).seat, 1)
   assert.equal((await a.state()).token, token)
+})
+
+test('玩法必須有效，v3 無法建立、搜尋、加入或接管經典局，好友房以房主玩法為準', limit, async t => {
+  const { connect } = await setup(t)
+  const [a, b] = await Promise.all([connect(), connect()])
+  for (const type of ['create', 'match'] as const) {
+    for (const variant of [null, '', 'CLASSIC', 'seals ', 1, false, {}, ['classic']]) {
+      b.socket.send(JSON.stringify({ type, variant, version: PROTOCOL }))
+      await b.expectError(/玩法/)
+    }
+    b.send({ type, variant: 'classic', version: 3 })
+    await b.expectError(/更新/)
+  }
+  a.send({ type: 'create', variant: 'classic', version: PROTOCOL })
+  const { code, token } = await a.state()
+  b.send({ type: 'join', code, version: 3 })
+  await b.expectError(/更新/)
+  b.send({ type: 'resume', code, token, version: 3 })
+  await b.expectError(/更新/)
+  b.socket.send(JSON.stringify({ type: 'join', code, version: PROTOCOL, variant: 'seals' }))
+  assert.equal((await b.state()).variant, 'classic')
+  assert.equal((await a.state()).token, token)
+})
+
+test('經典好友房翻棋、禁止棋術、斷線重連與再戰都維持經典規則', limit, async t => {
+  const { duel, connect } = await setup(t)
+  const { a, b, first, second } = await duel('classic')
+  assert.deepEqual(first.game?.seals, [])
+  a.send({ type: 'play', round: 1, ply: 0, action: { type: 'flip', at: 9 } })
+  await Promise.all([a.state(), b.state()])
+  const flip = { type: 'play', round: 1, ply: 1, action: { type: 'flip', at: 22 } } as const
+  b.socket.send(JSON.stringify({ ...flip, variant: 'seals', action: { ...flip.action, second: 1 } }))
+  await b.expectError(/規則/)
+  b.send(flip)
+  const [played, seen] = await Promise.all([a.state(), b.state()])
+  assert.deepEqual(played.game, seen.game)
+  assert.equal(played.game?.variant, 'classic')
+  assert.deepEqual(played.game?.seals, [])
+  assert.deepEqual(played.game?.scores, [0, 0])
+  a.send({ type: 'play', round: 1, ply: 2, action: { type: 'move', from: 9, to: 20, skill: 'swap' } })
+  await a.expectError(/規則/)
+  b.socket.close()
+  await a.state()
+  const guest = await connect()
+  guest.send({ type: 'resume', code: second.code, token: second.token, version: PROTOCOL })
+  assert.equal((await a.state()).variant, 'classic')
+  const resumed = await guest.state()
+  assert.equal(resumed.variant, 'classic')
+  assert.deepEqual(resumed.game, played.game)
+  for (const [client, type] of [[guest, 'resign'], [guest, 'rematch'], [a, 'rematch']] as const) {
+    client.send({ type })
+    const both = await Promise.all([a.state(), guest.state()])
+    for (const state of both) assert.equal(state.variant, 'classic')
+  }
+  a.send({ type: 'order', round: 2, preference: 'second' })
+  await Promise.all([a.state(), guest.state()])
+  guest.send({ type: 'order', round: 2, preference: 'first' })
+  for (const state of await Promise.all([a.state(), guest.state()])) {
+    assert.equal(state.round, 2)
+    assert.equal(state.variant, 'classic')
+    assert.equal(state.game?.turn, 1)
+    assert.equal(state.game?.variant, 'classic')
+    assert.deepEqual(state.game?.seals, [])
+  }
+})
+
+test('v3 和 v4 可互相加入奪印好友房並接回進行中的對局', limit, async t => {
+  const { connect, advance } = await setup(t)
+  for (const [host, guest] of [[3, PROTOCOL], [PROTOCOL, 3]]) {
+    const [a, b, c] = await Promise.all([connect(), connect(), connect()])
+    a.send({ type: 'create', version: host })
+    const waiting = await a.state()
+    assert.equal(waiting.variant, 'seals')
+    b.send({ type: 'join', code: waiting.code, version: guest })
+    const second = await b.state()
+    assert.equal((await a.state()).variant, 'seals')
+    for (const p of [a, b]) {
+      p.send(roll)
+      await Promise.all([a.state(), b.state()])
+    }
+    advance(DICE_MS)
+    await Promise.all([a.state(), b.state()])
+    a.send({ type: 'play', round: 1, ply: 0, action: { type: 'flip', at: 0 } })
+    const [played] = await Promise.all([a.state(), b.state()])
+    assert.equal(played.game?.seals.length, 2)
+    c.send({ type: 'resume', code: second.code, token: second.token, version: host })
+    assert.equal((await b.read()).type, 'left')
+    const restored = await c.state()
+    assert.equal(restored.variant, 'seals')
+    assert.deepEqual(restored.game, played.game)
+  }
+})
+
+test('快配及等候中重連不跨玩法，v3 只會與奪印玩家配對', limit, async t => {
+  const { connect, advance } = await setup(t)
+  const [a, b, c, d, e] = await Promise.all(Array.from({ length: 5 }, connect))
+  a.send({ type: 'match', variant: 'classic', version: PROTOCOL })
+  const waiting = await a.state()
+  assert.equal(waiting.variant, 'classic')
+  a.socket.close()
+  await once(a.socket, 'close')
+  b.send({ type: 'match', version: 3 })
+  const legacy = await b.state()
+  assert.equal(legacy.round, 0)
+  assert.equal(legacy.variant, 'seals')
+  c.send({ type: 'resume', code: waiting.code, token: waiting.token, version: PROTOCOL })
+  const resumed = await c.state()
+  assert.equal(resumed.code, waiting.code)
+  assert.equal(resumed.round, 0)
+  d.send({ type: 'match', variant: 'seals', version: PROTOCOL })
+  for (const state of await Promise.all([b.state(), d.state()])) {
+    assert.equal(state.code, legacy.code)
+    assert.equal(state.variant, 'seals')
+    assert.equal(state.round, 1)
+  }
+  e.send({ type: 'match', variant: 'classic', version: PROTOCOL })
+  for (const state of await Promise.all([c.state(), e.state()])) {
+    assert.equal(state.code, waiting.code)
+    assert.equal(state.variant, 'classic')
+    assert.equal(state.round, 1)
+  }
+  for (const p of [c, e]) {
+    p.send(roll)
+    await Promise.all([c.state(), e.state()])
+  }
+  advance(DICE_MS)
+  for (const state of await Promise.all([c.state(), e.state()])) {
+    assert.equal(state.game?.variant, 'classic')
+    assert.deepEqual(state.game?.seals, [])
+  }
 })
 
 test('取消搜尋不會留下配對；離線的搜尋者接回後可與等待中的新人配對', limit, async t => {

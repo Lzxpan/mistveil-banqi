@@ -1,15 +1,17 @@
+import { ensemble, scores, type Track } from './music.ts'
+export { tracks, type Track } from './music.ts'
+
 type Cue = 'select' | 'flip' | 'move' | 'capture' | 'seal' | 'double' | 'swap' |
-  'diagonal' | 'win' | 'lose' | 'draw' | 'start' | 'dice'
-type Voice = 'wood' | 'jade' | 'bell' | 'string' | 'wind'
+  'diagonal' | 'win' | 'lose' | 'draw' | 'start' | 'dice' | 'threat' | 'preview' | 'turn'
+type Voice = 'wood' | 'jade' | 'bell' | 'bowl' | 'wind'
 
 // Frequency, amplitude and time to decay by 60 dB. The wooden board has
-// short, inharmonic resonances. The string has slightly stretched overtones.
+// short, inharmonic resonances. A low bronze bowl underpins the brighter chimes.
 const partials = {
   wood: [[255, .48, .14], [492, .29, .09], [860, .32, .065], [1750, .16, .04], [3210, .07, .023]],
   jade: [[480, .42, .12], [1190, .33, .18], [2320, .15, .11], [3320, .1, .06]],
   bell: [[440, .55, 2.1], [883, .26, 1.5], [1328, .12, 1], [2319, .045, .47]],
-  string: [[220, .47, 3.1], [440.4, .3, 2], [661.2, .17, 1.2], [882, .11, .7],
-    [1104, .07, .51], [1327, .045, .43], [1776, .022, .29]],
+  bowl: [[220, .49, 1.38], [442, .23, 1.12], [610, .08, .75], [1023, .047, .34]],
   wind: [],
 }
 
@@ -28,8 +30,8 @@ function render(ctx: AudioContext, voice: Voice) {
   }
 
   let noise = 0
-  const attack = { wood: .0009, jade: .0006, bell: .006, string: .004, wind: .08 }[voice]
-  const grain = { wood: .45, jade: .29, bell: .015, string: .09, wind: 0 }[voice]
+  const attack = { wood: .0009, jade: .0006, bell: .006, bowl: .008, wind: .08 }[voice]
+  const grain = { wood: .45, jade: .29, bell: .015, bowl: .016, wind: 0 }[voice]
   for (let i = 0; i < data.length; i++) {
     const t = i / rate
     noise += (Math.random() * 2 - 1 - noise) * (voice === 'wind' ? .037 + .22 * t : .48)
@@ -39,62 +41,32 @@ function render(ctx: AudioContext, voice: Voice) {
   return buffer
 }
 
-// A short stereo impulse for the strings. Keep game sounds close and dry.
-function makeRoom(ctx: AudioContext) {
-  const impulse = ctx.createBuffer(2, Math.round(1.9 * ctx.sampleRate), ctx.sampleRate)
-  for (let channel = 0; channel < 2; channel++) {
-    const data = impulse.getChannelData(channel)
-    let reflection = 0
-    for (let i = Math.round(.026 * ctx.sampleRate); i < data.length; i++) {
-      reflection += .23 * (Math.random() * 2 - 1 - reflection)
-      data[i] = reflection * Math.exp(-6.8 * i / data.length)
-    }
-  }
-  const room = ctx.createConvolver()
-  room.buffer = impulse
-  return room
-}
-
-// Each phrase lasts eight beats. Pairs are [beat, semitones from A3].
-const phrases = [
-  [[0, -7], [.25, 5], [1.5, 7], [2, 9], [3.5, 7], [5, 0], [5.4, 5]],
-  [[0, -12], [.5, 2], [2, 5], [3, 2], [4.5, 0], [6, -3]],
-  [[0, -7], [1, 5], [1.5, 9], [2.5, 12], [4, 14], [4.5, 12], [6, 9]],
-  [[0, -5], [.25, 7], [1.75, 9], [3, 5], [4, 2], [5, 0], [6.5, 2]],
-  [[0, -7], [.5, 5], [2, 0], [3, 2], [4.5, 5], [5, 7], [5.75, 9]],
-  [[0, -3], [.5, 12], [1.5, 14], [2, 17], [3.5, 14], [5, 9], [6, 7]],
-  [[0, -12], [.5, 5], [1, 7], [2.5, 9], [4, 7], [4.75, 5], [6, 2]],
-  [[0, -7], [.5, 0], [2, 2], [3.5, 5], [4, -7]],
-]
-
 let effects = true
 let music = false
+let track: Track = 'guqin'
+let effectsGain = .8
+let musicGain = .5
 
 function createEngine(ctx: AudioContext) {
   const fx = ctx.createGain()
-  const strings = ctx.createGain()
   const ambience = ctx.createGain()
+  fx.gain.value = effects ? effectsGain : 0
+  ambience.gain.value = music ? musicGain : 0
   fx.connect(ctx.destination)
-  strings.connect(ambience).connect(ctx.destination)
-  let room: ConvolverNode | undefined
+  ambience.connect(ctx.destination)
   const buffers = new Map<Voice, AudioBuffer>()
-  const active = new Map<AudioBufferSourceNode, GainNode>()
+  const active = new Set<AudioBufferSourceNode>()
 
-  function note(bus: GainNode, at: number, voice: Voice, pitch: number, volume: number) {
+  function note(at: number, voice: Voice, pitch: number, volume: number) {
     if (active.size >= 24) return
     if (!buffers.has(voice)) buffers.set(voice, render(ctx, voice))
     const source = ctx.createBufferSource()
     source.buffer = buffers.get(voice)!
     source.playbackRate.value = 2 ** (pitch / 12)
-    // Small pitch releases and slides keep repeated plucks from sounding rigid.
-    if (voice === 'string') {
-      source.detune.setValueAtTime(pitch >= 9 ? -44 : 8, at)
-      source.detune.setTargetAtTime(0, at + .025, .046)
-    }
     const gain = ctx.createGain()
     gain.gain.value = volume
-    source.connect(gain).connect(bus)
-    active.set(source, bus)
+    source.connect(gain).connect(fx)
+    active.add(source)
     source.onended = () => {
       active.delete(source)
       source.disconnect()
@@ -103,58 +75,71 @@ function createEngine(ctx: AudioContext) {
     source.start(at)
   }
 
+  let band: ReturnType<typeof ensemble> | undefined
+  let playing: Track | undefined
   let timer: number | undefined
-  let next = 0
-  let phrase = 0
+  let start = 0
+  let index = 0
+  let paused = false
+
+  // Only queue a short window, so polyphony and memory stay bounded on phones.
+  // The audio clock, not wall time, determines the position within each loop.
   function schedule() {
+    if (!playing || !band) return
+    const { notes, length } = scores[playing]
     const now = ctx.currentTime
-    if (next < now + .35) {
-      // Use the audio clock for the entire phrase. Skip missed time on wake.
-      next = Math.max(next, now + .06)
-      for (const [beat, pitch] of phrases[phrase]) {
-        note(strings, next + beat * .89, 'string', pitch, beat === 0 ? .108 : .085 + Math.random() * .02)
-      }
-      next += .89 * 8
-      phrase = (phrase + 1) % phrases.length
+    if (now - start >= length) {
+      start += Math.floor((now - start) / length) * length
+      index = 0
     }
-    timer = window.setTimeout(schedule, Math.max(100, (next - ctx.currentTime - .28) * 1000))
+    while (start + notes[index].at < now + .92) {
+      const note = notes[index++]
+      const at = start + note.at
+      if (at >= now - .04) band.play(note, at)
+      if (index === notes.length) {
+        index = 0
+        start += length
+      }
+    }
+    timer = window.setTimeout(schedule, 410)
   }
 
   function sync() {
-    const audible = !document.hidden
     const now = ctx.currentTime
-    const enableFx = effects && audible
-    const enableMusic = music && audible
-    if (enableMusic && timer === undefined) {
-      if (!room) {
-        room = makeRoom(ctx)
-        strings.connect(room).connect(ambience)
-      }
-      next = now
-      schedule()
-    } else if (!enableMusic && timer !== undefined) {
-      window.clearTimeout(timer)
-      timer = undefined
-    }
-    fx.gain.setTargetAtTime(enableFx ? 1 : 0, now, .009)
-    ambience.gain.setTargetAtTime(enableMusic ? 1 : 0, now, .03)
+    const enableFx = effects && !document.hidden
+    const enableMusic = music && !document.hidden
     const pause = !enableFx && !enableMusic
-    for (const [source, bus] of active) {
-      // A suspended clock cannot advance through a fade. Stop immediately
-      // to avoid replaying the last attack when the page becomes visible.
-      if (bus === strings ? !enableMusic : !enableFx) source.stop(pause ? now : now + .09)
+    if (playing && (!enableMusic || playing !== track)) {
+      window.clearTimeout(timer)
+      band?.stop(pause)
+      playing = undefined
+    }
+    if (enableMusic && !playing) {
+      band ??= ensemble(ctx, ambience)
+      playing = track
+      index = 0
+      start = ctx.currentTime + .075
+      schedule()
+    }
+    // A slider change must never restart the other channel or its score.
+    fx.gain.setTargetAtTime(enableFx ? effectsGain : 0, now, .009)
+    ambience.gain.setTargetAtTime(enableMusic ? musicGain : 0, now, .03)
+    if (!enableFx) {
+      for (const source of active) source.stop(pause ? now : now + .05)
+      active.clear()
     }
     if (pause) {
-      void ctx.suspend().catch(() => {})
-    } else if (ctx.state !== 'running') {
+      if (!paused) void ctx.suspend().catch(() => {})
+    } else if (paused || ctx.state !== 'running') {
       void ctx.resume().catch(() => {})
     }
+    paused = pause
   }
 
   function play(cue: Cue) {
     const now = ctx.currentTime
     const hit = (voice: Voice, pitch: number, level: number, delay = 0) =>
-      note(fx, now + delay, voice, pitch, level)
+      note(now + delay, voice, pitch, level)
     const chime = (...pitches: number[]) => pitches.forEach((pitch, i) =>
       hit('bell', pitch, .128, i * .124))
     const drift = Math.random() * 1.2 - .6
@@ -184,7 +169,23 @@ function createEngine(ctx: AudioContext) {
       case 'double': chime(0, 7); break
       case 'swap': hit('wind', -2, .29); chime(5, -3); break
       case 'diagonal': hit('wind', 3, .38); chime(-3, 9); break
-      case 'seal': chime(5, 9, 12); break
+      case 'preview':
+        hit('jade', 4 + drift, .069)
+        hit('bell', 7, .052, .033)
+        break
+      case 'turn':
+        hit('wood', 4, .085)
+        hit('bell', 0, .089, .074)
+        break
+      case 'threat':
+        hit('wood', -10, .27)
+        hit('bowl', 2, .21, .03)
+        hit('bowl', -5, .19, .252)
+        break
+      case 'seal':
+        hit('bowl', -7, .153)
+        chime(5, 9, 12)
+        break
       case 'start': chime(-7, 0); break
       case 'win': chime(-7, -3, 0, 5, 9, 17); break
       case 'lose': chime(2, 0, -5, -10); break
@@ -211,9 +212,16 @@ export function unlockAudio(): void {
   } else if (engine.ctx.state !== 'running') engine.sync()
 }
 
-export function setAudio(sfx: boolean, bgm: boolean): void {
-  effects = sfx
-  music = bgm
+function fraction(level: number, fallback: number) {
+  return Math.min(100, Math.max(0, Number.isFinite(level) ? level : fallback)) / 100
+}
+
+export function setAudio(sfx: boolean, bgm: boolean, tune: Track = 'guqin', sfxLevel = 80, musicLevel = 50): void {
+  effectsGain = fraction(sfxLevel, 80)
+  musicGain = fraction(musicLevel, 50)
+  track = tune === 'bamboo' ? 'bamboo' : 'guqin'
+  effects = sfx && effectsGain > 0
+  music = bgm && musicGain > 0
   engine?.sync()
 }
 

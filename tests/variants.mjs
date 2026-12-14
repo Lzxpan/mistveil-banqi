@@ -1,0 +1,409 @@
+// Run against a production build using disposable Chromium profiles.
+import assert from 'node:assert/strict'
+import { spawn } from 'node:child_process'
+import { once } from 'node:events'
+import { existsSync } from 'node:fs'
+import { chromium } from 'playwright-core'
+import { applyAction, createMatch } from '../src/game/rules.ts'
+import { readSave, waitForSave } from './progress.mjs'
+
+const port = process.env.TEST_PORT || 3523
+const root = 'http://127.0.0.1:' + port
+const desktop = {width:1363,height:936}
+const phone = {width:390,height:844}
+const button = (scope,name) => scope.getByRole('button',{name,exact:true})
+const click = (scope,name) => button(scope,name).click()
+const square = (page,at) => page.locator('main [data-at="' + at + '"]')
+const myTurn = page => page.locator('main .turn').filter({hasText:'你的回合'}).waitFor()
+const choose = (page,name,scope = 'dialog') => click(page.locator(scope + ' .variant-picker'),name)
+const rooms = new WeakMap()
+const errors = []
+let browser
+
+async function openPage(viewport = desktop,path = '/') {
+  const page = await browser.newPage({viewport,locale:'zh-TW'})
+  page.setDefaultTimeout(10000)
+  page.on('pageerror',e=>errors.push(e.message))
+  page.on('console',m=>{ if (m.type()==='error') errors.push(m.text()) })
+  page.on('websocket',socket=>socket.on('framereceived',({payload})=>{
+    const message = JSON.parse(payload.toString())
+    if (message.type === 'state') rooms.set(page,message)
+  }))
+  await page.goto(root + path)
+  await square(page,0).waitFor({state:'attached'})
+  return page
+}
+
+async function snapshot(page,name,viewport = desktop,fullPage = true) {
+  await page.setViewportSize(viewport)
+  assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth <= innerWidth),name + ' 水平溢出')
+  if (process.env.SHOTS) await page.screenshot({
+    path:process.env.SHOTS + '/' + name + '.png',fullPage,animations:'disabled',
+  })
+}
+
+// Draw the chosen public pieces, retaining a legal deck and move history.
+const flip = at => ({type:'flip',at})
+const move = (from,to) => ({type:'move',from,to})
+function fixture(variant,pieces,actions) {
+  const match = createMatch(0,()=>0.4,variant)
+  const draws = pieces.map(([side,rank])=>{
+    const i = match.deck.findIndex(piece=>piece.side === side && piece.rank === rank)
+    assert.ok(i >= 0)
+    return match.deck.splice(i,1)[0]
+  })
+  match.deck.push(...draws.reverse())
+  return actions.reduce(applyAction,match)
+}
+
+function threatPosition(ply) {
+  const match = fixture('seals',[
+    ['black','rook'], ['red','king'], ['red','rook'], ['black','pawn'],
+    ['black','pawn'], ['red','guard'], ['black','rook'], ['red','rook'],
+  ],[
+    flip(0),flip(11),flip(1),flip(9),flip(22),move(1,9),flip(21),move(21,22),flip(20),flip(12),
+  ].slice(0,ply))
+  delete match.game.variant // pre-variant saves must retain seals mode
+  return match
+}
+function nearDraw() {
+  return fixture('classic',[
+    ['red','rook'], ['black','rook'], ['black','pawn'], ['red','pawn'], ['red','king'],
+  ],[
+    flip(0),flip(31),flip(1),flip(30),move(0,1),move(31,30),flip(9),
+    move(30,31),move(1,0),move(31,30),move(0,1),move(30,31),move(1,0),move(31,30),
+  ])
+}
+
+// Replace only the position of an idle, rolled game in this disposable profile.
+async function loadPosition(page,match) {
+  const save = await readSave(page)
+  assert.equal(save.current.opening,false)
+  assert.equal(save.current.match.game.turn,0)
+  save.current.match = match
+  await page.evaluate(save=>new Promise((resolve,reject)=>{
+    const request = indexedDB.open('mist-banqi-v2')
+    request.onerror = () => reject(request.error)
+    request.onsuccess = () => {
+      const db = request.result
+      const tx = db.transaction('saves','readwrite')
+      tx.oncomplete = () => resolve()
+      tx.onabort = () => reject(tx.error)
+      tx.objectStore('saves').put(save,'main')
+      db.close()
+    }
+  }),save)
+  await page.reload()
+  await myTurn(page)
+}
+
+async function rollFirst(page) {
+  await button(page,'開始擲骰').waitFor()
+  // Roll 12 vs 2. All other randomness, including the deck, stays untouched.
+  await page.evaluate(()=>{
+    const random = crypto.getRandomValues.bind(crypto)
+    const bytes = [5,5,0,0]
+    crypto.getRandomValues = array => {
+      if (array instanceof Uint8Array && array.length === 1) {
+        array[0] = bytes.shift()
+        if (!bytes.length) crypto.getRandomValues = random
+        return array
+      }
+      return random(array)
+    }
+  })
+  await click(page,'開始擲骰')
+  await myTurn(page)
+}
+
+async function classicBoard(scope) {
+  assert.equal(await scope.locator('.square').count(),32)
+  assert.equal(await scope.locator('.seal-routes,.sealed,.rival-skills,.spell,.scores,.replay-skills').count(),0)
+  assert.deepEqual(await scope.locator('.board-files > span:visible').allTextContents(),[...'ABCDEFGH'])
+}
+
+async function classicSolo(page) {
+  const board = page.locator('main')
+  const modal = page.locator('dialog')
+  assert.equal((await readSave(page)).current.match.game.variant,'seals')
+  await choose(page,'經典暗棋','main')
+  await waitForSave(page,s=>s.current.match.game.variant === 'classic')
+  await snapshot(page,'classic-opening',phone)
+  await rollFirst(page)
+  await classicBoard(board)
+  const opening = (await readSave(page)).current
+  assert.deepEqual(opening.match.game.seals,[])
+  await square(page,9).click()
+  const played = await waitForSave(page,s=>s.current.match.game.history.length === 2)
+  await myTurn(page)
+  const game = played.current.match.game
+  assert.equal(game.variant,'classic')
+  assert.deepEqual(game.history[0].action,flip(9))
+  assert.equal(game.history[1].seat,1)
+  assert.deepEqual(game.used,[[],[]])
+  assert.deepEqual(game.scores,[0,0])
+  await snapshot(page,'classic-mobile',phone)
+  await page.reload()
+  await myTurn(page)
+  await classicBoard(board)
+  assert.deepEqual((await readSave(page)).current,played.current)
+  await click(page,'悔棋')
+  const undo = await waitForSave(page,s=>!s.current.match.game.history.length)
+  assert.deepEqual(undo.current.match,opening.match)
+
+  await loadPosition(page,nearDraw())
+  await snapshot(page,'classic')
+  await square(page,0).click()
+  await square(page,1).click()
+  await page.getByRole('dialog',{name:'和棋'}).waitFor()
+  assert.match(await modal.innerText(),/三次重複/)
+  assert.doesNotMatch(await modal.innerText(),/靈印|奪印/)
+  const end = await readSave(page)
+  assert.equal(end.previous.game.variant,'classic')
+  assert.equal(end.previous.game.result.reason,'repetition')
+  assert.equal(end.classicStats.normal.draw,1)
+  assert.deepEqual(end.stats,played.stats)
+  await click(page,'回看棋譜')
+  await classicBoard(modal)
+  await click(page,'回到開局')
+  assert.equal(await modal.locator('.open').count(),0)
+  await click(page,'最新一步')
+  assert.equal(await modal.getByRole('slider').inputValue(),'15')
+  await snapshot(page,'classic-history',phone)
+  await click(page,'關閉')
+  await click(page,'對局結果')
+  await click(page,'再戰一局')
+  await button(page,'開始擲骰').waitFor()
+  assert.equal((await readSave(page)).current.match.game.variant,'classic')
+  await rollFirst(page)
+  await click(page,'電腦對戰')
+  await choose(page,'奪印之戰')
+  await button(page,'確認切換').waitFor()
+  assert.equal((await readSave(page)).current.match.game.variant,'classic')
+  await click(page,'確認切換')
+  await button(page,'開始擲骰').waitFor()
+  const switched = await readSave(page)
+  assert.equal(switched.current.match.game.variant,'seals')
+  assert.deepEqual(switched.previous,end.previous)
+  await click(page,'上一局棋譜')
+  await classicBoard(modal)
+  await click(page,'關閉')
+  await click(page,'對局設定')
+  const normal = modal.locator('.stats[data-category=normal]')
+  await normal.filter({hasText:'0 和'}).waitFor()
+  await choose(page,'經典暗棋')
+  await normal.filter({hasText:'1 和'}).waitFor()
+  await click(page,'關閉')
+  assert.deepEqual(await readSave(page),switched)
+  console.log('✔ 經典暗棋電腦回合、重整、悔棋、三次重複和棋、獨立戰績、棋譜及切回奪印')
+}
+
+async function previewThreat(page,label,from,to) {
+  const line = button(page.locator('.threat-list'),label)
+  await line.click()
+  assert.equal(await line.getAttribute('aria-pressed'),'true')
+  assert.equal(await page.locator('main .square.threat-from').getAttribute('data-at'),String(from))
+  assert.equal(await page.locator('main .square.threat-to').getAttribute('data-at'),String(to))
+}
+
+async function sealHints(page) {
+  await rollFirst(page)
+  const board = page.locator('main')
+  await click(board,'B2 → E3')
+  await board.locator('.route-next[data-at="20"]').getByText('尚未生效').waitFor()
+  await snapshot(page,'future-seal',phone)
+  await square(page,9).click()
+  await page.getByText(/B2 已翻開，尚未奪印.*要從別格走入/).waitFor()
+  await snapshot(page,'seal-hint',phone)
+  const played = await waitForSave(page,s=>s.current.match.game.history.length === 2)
+  assert.equal(played.current.match.game.scores[0],0)
+  assert.deepEqual(played.current.match.game.history[0].action,flip(9))
+  await myTurn(page)
+
+  // With E3 covered, only a swap can take the third seal. Revealing a rook
+  // there allows two captures instead. Previewing either must consume no turn.
+  for (const ply of [8,10]) {
+    await loadPosition(page,threatPosition(ply))
+    const before = await readSave(page)
+    const warning = board.locator('.threat')
+    assert.equal(await board.locator('.threat-list:visible').count(),0)
+    await warning.click()
+    const lines = board.locator('.threat-list button')
+    await lines.first().waitFor()
+    if (ply === 8) {
+      assert.equal(await lines.count(),3)
+      await previewThreat(page,'對手紅仕 G3 → E3，移形可奪印',22,20)
+      // A full-page capture can reset the scroll position of this nested list.
+      await snapshot(page,'threat-swap',phone,false)
+    } else {
+      assert.equal(await lines.count(),2)
+      await previewThreat(page,'對手紅俥 E2 → E3，吃子可奪印',12,20)
+      await previewThreat(page,'對手紅帥 D2 → E3，踏風可奪印',11,20)
+      await snapshot(page,'threat-diagonal')
+      await snapshot(page,'threat-small',{width:320,height:640})
+    }
+    await warning.click()
+    await board.locator('.threat-list').waitFor({state:'hidden'})
+    assert.equal(await board.locator('.threat-from,.threat-to').count(),0)
+    assert.deepEqual(await readSave(page),before)
+  }
+  console.log('✔ 未生效印格與首次翻印說明、舊局相容、第三印移形／吃子／踏風來源及落點預覽')
+}
+
+async function audioSettings() {
+  const page = await openPage(phone)
+  const music = page.getByRole('switch',{name:'背景配樂'})
+  const track = page.getByRole('combobox',{name:'配樂曲目'})
+  const effects = page.getByRole('slider',{name:'音效音量'})
+  const volume = page.getByRole('slider',{name:'配樂音量'})
+  await click(page,'關閉配樂')
+  await button(page,'開啟配樂').waitFor()
+  await click(page,'對局設定')
+  assert.equal(await track.inputValue(),'guqin')
+  assert.equal(await music.getAttribute('aria-checked'),'false')
+  await music.click()
+  await track.selectOption('bamboo')
+  await effects.fill('63')
+  await volume.fill('27')
+  await page.waitForFunction(()=>{
+    const prefs = JSON.parse(localStorage.getItem('mist-preferences'))
+    return prefs.music && prefs.track === 'bamboo' && prefs.sfxLevel === 63 && prefs.musicLevel === 27
+  })
+  await snapshot(page,'audio-mobile',phone)
+  await page.reload()
+  await click(page,'對局設定')
+  assert.equal(await track.inputValue(),'bamboo')
+  assert.equal(await music.getAttribute('aria-checked'),'true')
+  assert.equal(await effects.inputValue(),'63')
+  assert.equal(await volume.inputValue(),'27')
+  await track.selectOption('guqin')
+  await music.click()
+  assert.equal(await music.getAttribute('aria-checked'),'false')
+  await page.reload()
+  await click(page,'開啟配樂')
+  await button(page,'關閉配樂').waitFor()
+  await page.close()
+  console.log('✔ 配樂切換、個別音量及重整後的設定')
+}
+
+async function paired(page) {
+  // The solo board underneath the lobby also has a Start button.
+  await page.locator('.network').waitFor()
+  await button(page,'開始擲骰').waitFor()
+  assert.equal(rooms.get(page).round,1)
+}
+
+async function startOnline(a,b) {
+  const pages = [a,b]
+  await Promise.all(pages.map(paired))
+  // Observe server dice, including ties, without replacing either endpoint's RNG.
+  for (let attempt = 1; ; attempt++) {
+    await Promise.all(pages.map(p=>click(p,attempt === 1 ? '開始擲骰' : '重新擲骰')))
+    const until = Date.now()+10000
+    while (!pages.every(p=>{
+      const dice = rooms.get(p)?.dice
+      return dice?.attempt === attempt && dice.rolls.every(Boolean)
+    })) {
+      assert.ok(Date.now() < until,'等待雙方擲骰逾時')
+      await a.waitForTimeout(40)
+    }
+    const totals = rooms.get(a).dice.rolls.map(({faces})=>faces[0]+faces[1])
+    if (totals[0] !== totals[1]) break
+  }
+  for (const page of pages) {
+    await page.locator('main .turn').filter({hasText:/你的回合|對手回合/}).waitFor()
+    await classicBoard(page.locator('main'))
+    assert.equal(rooms.get(page).game.variant,'classic')
+  }
+  return rooms.get(a).game.turn === rooms.get(a).seat ? [a,b] : [b,a]
+}
+
+async function friendRoom() {
+  const host = await openPage()
+  await click(host,'線上對戰')
+  await choose(host,'經典暗棋')
+  await click(host,'建立好友房')
+  const code = await host.locator('dialog .code').innerText()
+  assert.equal(rooms.get(host).variant,'classic')
+  const guest = await openPage(phone,'/?room=' + code)
+  await click(guest,'加入房間')
+  const [first,second] = await startOnline(host,guest)
+  // Both clients must render each public reveal before comparing their logs.
+  // The first player's old "your turn" can still be visible during propagation.
+  for (const [player,next,at] of [[first,second,9],[second,first,22]]) {
+    await square(player,at).click()
+    await Promise.all([host,guest].map(p=>p.locator('main .open[data-at="' + at + '"]').waitFor()))
+    await myTurn(next)
+  }
+  const position = rooms.get(host).game
+  assert.equal(position.history.length,2)
+  assert.deepEqual(position.seals,[])
+  assert.deepEqual(position,rooms.get(guest).game)
+  await guest.reload()
+  await guest.locator('.network').waitFor()
+  assert.equal(rooms.get(guest).variant,'classic')
+  assert.deepEqual(rooms.get(guest).game,position)
+  await classicBoard(guest.locator('main'))
+  await snapshot(guest,'classic-friend',phone)
+  await click(guest,'認輸')
+  await click(guest,'確認認輸')
+  await host.getByRole('dialog',{name:'你贏了'}).waitFor()
+  await guest.getByRole('dialog',{name:'惜敗'}).waitFor()
+  for (const [page,key] of [[host,'win'],[guest,'lose']]) {
+    const save = await waitForSave(page,s=>s.classicStats.online[key] === 1)
+    assert.equal(save.stats.online[key],0)
+    assert.equal(save.current.match.game.variant,'seals')
+    assert.equal(save.previous,null)
+  }
+  await Promise.all([host,guest].map(p=>click(p,'再戰一局')))
+  await click(host,'我要先手')
+  await click(host,'確認選序')
+  await click(guest,'我要後手')
+  await click(guest,'確認選序')
+  await myTurn(host)
+  assert.equal(rooms.get(host).round,2)
+  assert.equal(rooms.get(host).game.variant,'classic')
+  await classicBoard(host.locator('main'))
+  await Promise.all([host.close(),guest.close()])
+  console.log('✔ 經典好友房開局、重連、認輸、線上分開計分與再戰保留玩法')
+}
+
+async function matchmaking() {
+  const [seals,host,guest] = await Promise.all([openPage(),openPage(),openPage(phone)])
+  for (const page of [seals,host,guest]) {
+    await click(page,'線上對戰')
+    await choose(page,page === seals ? '奪印之戰' : '經典暗棋')
+    await click(page,'快速配對')
+    if (page !== guest) await button(page,'取消配對').waitFor()
+  }
+  await Promise.all([host,guest].map(paired))
+  assert.equal(rooms.get(seals).variant,'seals')
+  assert.equal(rooms.get(seals).players[1],null)
+  assert.notEqual(rooms.get(seals).code,rooms.get(host).code)
+  assert.equal(rooms.get(host).code,rooms.get(guest).code)
+  for (const page of [host,guest]) {
+    assert.equal(rooms.get(page).mode,'match')
+    assert.equal(rooms.get(page).variant,'classic')
+  }
+  await click(seals,'取消配對')
+  await button(seals,'建立好友房').waitFor()
+  console.log('✔ 快速配對依玩法分流，經典雙方配對時奪印仍在等候')
+}
+
+const server = spawn(process.execPath,['server/index.ts'],{env:{...process.env,PORT:port},stdio:['ignore','pipe','inherit']})
+try {
+  await Promise.race([once(server.stdout,'data'),once(server,'exit').then(()=>{throw Error('伺服器啟動失敗')})])
+  const executablePath = process.env.CHROMIUM_PATH || ['/usr/bin/chromium','/usr/bin/google-chrome'].find(existsSync)
+  browser = await chromium.launch({executablePath})
+  const solo = await openPage()
+  await classicSolo(solo)
+  await sealHints(solo)
+  await solo.close()
+  await audioSettings()
+  await friendRoom()
+  await matchmaking()
+  assert.deepEqual(errors,[])
+} finally {
+  await browser?.close()
+  server.kill()
+}
