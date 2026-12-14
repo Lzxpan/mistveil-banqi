@@ -1,0 +1,38 @@
+{
+  "rootSeed": 20261214,
+  "pairCount": 50,
+  "groups": [
+    [
+      "easy",
+      "normal"
+    ],
+    [
+      "easy",
+      "hard"
+    ],
+    [
+      "normal",
+      "hard"
+    ]
+  ],
+  "engine": {
+    "ai.ts": "688ea69a2d6cec867b8f90eb0134a52eb2232921ff7ea0a7f64619fd818a0491",
+    "rules.ts": "2abf2d4a65007321a6131e73b382814486440168a9c8d5979343b6d856eebdea"
+  },
+  "started": "2026-12-14T08:33:04.987Z",
+  "runtime": {
+    "node": "v24.22.3",
+    "os": "linux",
+    "release": "6.18.64",
+    "arch": "x64",
+    "cpu": "AMD EPYC 9V45 96-Core Processor",
+    "logicalCPUs": 4
+  },
+  "workers": 3,
+  "finished": "2026-12-14T08:33:29.528Z",
+  "hashes": {
+    "easy-normal.jsonl": "6fcaabc3fd5fab89128ca5a3af8d32f245ec23ffd7090b8bbdb9a760e90d0578",
+    "easy-hard.jsonl": "d5c2c0ce6fb3ce281f5102d46f02552edaade0dc0ffcc9c7b79f92c186c635f9",
+    "normal-hard.jsonl": "3c94110805c15cf4d156e44d06eec7e5d2e5df79a0ab187e442bb206b2c408d0"
+  }
+}

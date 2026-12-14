@@ -1,8 +1,12 @@
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { applyAction, createMatch, glyph, legalActions, type Action, type Game, type Match, type MoveRecord, type Piece, type Seat, type Skill } from './rules.ts'
 import type { Difficulty } from './ai.ts'
-import type { DiceState } from '../protocol.ts'
 import { diceLeader, endOfRoll, rollAgainstComputer } from './dice.ts'
+import {
+  CHANNEL, asPractice, beforeFirstRoll, blankStats, freshGame, getPractice, progress, sameVersion,
+  savePractice, unavailable, type Local, type Previous, type Stats, type Totals,
+} from './storage.ts'
+export type { Previous, Stats, Totals } from './storage.ts'
 
 export const levels: Record<Difficulty, string> = { easy: '初階', normal: '中階', hard: '高階' }
 export const spells: Record<Skill, { title: string, sub: string, info: string }> = {
@@ -52,54 +56,226 @@ export function replay(game: Game, ply: number): Match {
   return game.history.slice(0, ply).reduce((prev, record) => applyAction(prev, record.action), match)
 }
 
-type Local = { match: Match, id: number, dice: DiceState | null, opening: boolean }
-const start = (): Local => ({
-  match: createMatch(), id: Date.now(), dice: { attempt: 1, rolls: [null, null] }, opening: true,
-})
-function resumeOrStart(): Local {
-  const saved = readValue<Local | null>('game-v1', null)
-  if (!saved) return start()
-  if (saved.opening !== undefined) return saved
-  // Older saves with a move or result already have a first player.
-  if (saved.match.game.history.length || saved.match.game.result) return { ...saved, dice: null, opening: false }
-  return start()
+type SoloView = {
+  local: Local
+  previous: Previous | null
+  stats: Stats
+  ready: boolean
+  busy: boolean
+  practice: boolean
+  conflict: boolean
+  warning: string
 }
-export function useComputer(enabled: boolean, level: Difficulty) {
-  const [local, setLocal] = useState(resumeOrStart)
-  const { match, dice, opening } = local
+
+export function useComputer(enabled: boolean) {
+  const [view, setView] = useState<SoloView>(() => ({
+    local: freshGame(), previous: null, stats: blankStats(),
+    ready: false, busy: false, practice: false, conflict: false, warning: '',
+  }))
+  // This ref also guards two commands dispatched before React can paint.
+  const latest = useRef(view)
+  const active = useRef(enabled)
+  const channel = useRef<BroadcastChannel | null>(null)
+  const mounted = useRef(false)
+  const refreshPending = useRef(false)
+  const serial = useRef(-1)
+  const branch = useRef<Local | null>(null)
+  useLayoutEffect(() => { active.current = enabled }, [enabled])
+  const update = useCallback((patch: Partial<SoloView>) => {
+    if (!mounted.current) return
+    latest.current = { ...latest.current, ...patch }
+    setView(latest.current)
+  }, [])
+  const notifyTabs = useCallback(() => {
+    // The transaction has already committed even if messaging is unavailable.
+    try { channel.current?.postMessage('changed') } catch { /* Refresh on focus. */ }
+  }, [])
+
+  const refresh = useCallback(async () => {
+    if (!latest.current.ready || latest.current.busy) {
+      refreshPending.current = true
+      return
+    }
+    try {
+      const { data } = await progress()
+      if (!mounted.current || data.serial < serial.current) return
+      const page = latest.current
+      if (page.busy) {
+        refreshPending.current = true
+        return
+      }
+      serial.current = data.serial
+      const metadata = { stats: data.stats, previous: data.previous }
+      if (page.practice || page.conflict || sameVersion(data.current, page.local)) {
+        update(metadata)
+      } else {
+        // Never replay a stale action against a different position.
+        update({ ...metadata, conflict: true })
+      }
+    } catch {
+      if (!latest.current.practice) update({ warning: '無法確認最新存檔，請檢查瀏覽器儲存權限。' })
+    }
+  }, [update])
+
+  const afterWrite = useCallback(() => {
+    if (!refreshPending.current) return
+    refreshPending.current = false
+    void refresh()
+  }, [refresh])
+
+  const practiceFrom = useCallback((local: Local, warning = '') => {
+    const practice = asPractice(local)
+    branch.current = null
+    update({
+      local: practice, practice: true, ready: true, busy: false, conflict: false,
+      warning: warning + savePractice(practice),
+    })
+  }, [update])
+
+  useEffect(() => {
+    let cancelled = false
+    mounted.current = true
+    const session = getPractice()
+    try {
+      channel.current = new BroadcastChannel(CHANNEL)
+      channel.current.onmessage = refresh
+    } catch { /* Focus and pageshow still refresh the current revision. */ }
+    window.addEventListener('focus', refresh)
+    window.addEventListener('pageshow', refresh)
+    void progress().then(({ data }) => {
+      if (cancelled) return
+      serial.current = data.serial
+      update({
+        local: session ?? data.current, practice: !!session, ready: true,
+        previous: data.previous, stats: data.stats,
+      })
+    }).catch(() => {
+      if (cancelled) return
+      if (session) update({ local: session, practice: true, ready: true, warning: unavailable })
+      else practiceFrom(latest.current.local, unavailable)
+    }).finally(() => { if (!cancelled) afterWrite() })
+    return () => {
+      cancelled = true
+      mounted.current = false
+      channel.current?.close()
+      channel.current = null
+      window.removeEventListener('focus', refresh)
+      window.removeEventListener('pageshow', refresh)
+    }
+  }, [refresh, update, afterWrite, practiceFrom])
+
+  const loadLatest = useCallback(async () => {
+    if (latest.current.busy || !latest.current.ready) return
+    update({ busy: true })
+    try {
+      const { data } = await progress()
+      if (!mounted.current) return
+      serial.current = data.serial
+      branch.current = null
+      update({
+        local: data.current, previous: data.previous, stats: data.stats,
+        busy: false, practice: false, conflict: false,
+        warning: latest.current.practice ? savePractice(null) : '',
+      })
+    } catch {
+      update({ busy: false, warning: '無法載入正式進度，已保留目前棋局。' })
+    } finally { afterWrite() }
+  }, [update, afterWrite])
+
+  const keepPractice = useCallback(() => {
+    const current = latest.current
+    if (!current.conflict || current.busy) return
+    practiceFrom(branch.current ?? current.local)
+  }, [practiceFrom])
+
+  const recordOnline = useCallback((id: string, key: keyof Totals) => {
+    void progress({ type: 'online', id, key }).then(({ changed }) => {
+      if (changed) notifyTabs()
+      return refresh()
+    }).catch(() => update({ warning: '無法儲存線上戰績，請確認瀏覽器允許儲存資料。' }))
+  }, [refresh, update, notifyTabs])
+
+  const commit = useCallback(async (expected: Local, change: (s: Local) => Local) => {
+    const current = latest.current
+    if (!current.ready || current.busy || current.conflict || current.local !== expected) return
+    const next = change(expected)
+    if (next === expected) return
+    if (current.practice) {
+      const local = { ...next, revision: expected.revision + 1 }
+      const problem = savePractice(local)
+      update({ local, warning: problem || current.warning })
+      return
+    }
+    update({ busy: true })
+    try {
+      const { data, conflict } = await progress({ type: 'save', expected, next })
+      if (!mounted.current) return
+      serial.current = data.serial
+      if (conflict) {
+        // Offer the attempted position as a private branch only if chosen.
+        branch.current = next
+        update({ busy: false, conflict: true, previous: data.previous, stats: data.stats })
+      } else {
+        update({ local: data.current, busy: false, warning: '', previous: data.previous, stats: data.stats })
+        notifyTabs()
+      }
+    } catch {
+      if (mounted.current) practiceFrom(next, unavailable)
+    } finally { afterWrite() }
+  }, [update, practiceFrom, afterWrite, notifyTabs])
+
+  const { local, ready, busy, conflict } = view
+  const { match, dice, opening, level, nextLevel } = local
   const { game } = match
-  useEffect(() => saveValue('game-v1', local), [local])
+  const playing = enabled && ready && !busy && !conflict
   const roll = () => {
-    if (!opening || !dice || !enabled) return
-    const next = rollAgainstComputer(dice, Date.now())
-    if (next !== dice) setLocal({ ...local, dice: next })
+    if (!playing || !opening || !dice) return
+    void commit(local, current => {
+      const next = rollAgainstComputer(dice, Date.now())
+      return next === dice ? current : { ...current, dice: next }
+    })
   }
   useEffect(() => {
-    if (!opening || !dice) return
+    if (!playing || !opening || !dice) return
     const first = diceLeader(dice)
     if (first == null) return
-    // Keep the result across reloads. CSS animation and audio never advance play.
     const timer = window.setTimeout(() => {
-      setLocal(current => current.dice === dice && current.opening
-        ? { ...current, opening: false, match: createMatch(first) } : current)
+      if (active.current) void commit(local, current => ({ ...current, opening: false, match: createMatch(first) }))
     }, Math.max(0, endOfRoll(dice) - Date.now()))
     return () => window.clearTimeout(timer)
-  }, [opening, dice])
-  const play = (action: Action) => setLocal({ ...local, match: applyAction(match, action) })
+  }, [local, playing, opening, dice, commit])
+
+  const play = (action: Action) => {
+    if (!playing || opening || game.turn !== 0 || game.result) return
+    void commit(local, current => ({ ...current, match: applyAction(current.match, action) }))
+  }
   const undo = () => {
     const ply = game.history.findLastIndex(move => move.seat === 0)
     if (ply < 0 || game.result) return
-    const prev = replay(game, ply)
-    // Keep the real order of unrevealed pieces on a local undo.
-    const revealed = game.history.slice(ply).flatMap(m => m.action.type !== 'flip' ? [] : m.secondPiece ? [m.piece, m.secondPiece] : [m.piece])
-    prev.deck = [...match.deck, ...revealed.reverse()]
-    setLocal({ ...local, match: prev })
+    void commit(local, current => {
+      const prev = replay(game, ply)
+      const revealed = game.history.slice(ply).flatMap(m =>
+        m.action.type === 'flip' ? m.secondPiece ? [m.piece, m.secondPiece] : [m.piece] : [])
+      prev.deck = [...match.deck, ...revealed.reverse()]
+      return { ...current, match: prev }
+    })
   }
-  const resign = () => setLocal({
-    ...local, match: { ...match, game: { ...game, result: { reason: 'resign', winner: 1 } } },
-  })
+  const resign = () => {
+    if (opening || game.result) return
+    void commit(local, current => ({
+      ...current, match: { ...match, game: { ...game, result: { reason: 'resign', winner: 1 } } },
+    }))
+  }
+  const setLevel = (difficulty: Difficulty) => {
+    if (difficulty === (view.practice ? level : nextLevel)) return
+    void commit(local, current => ({
+      ...current, nextLevel: difficulty, level: view.practice || beforeFirstRoll(current) ? difficulty : current.level,
+    }))
+  }
+  const restart = () => { void commit(local, () => freshGame(nextLevel)) }
+
   useEffect(() => {
-    if (opening || !enabled || game.turn !== 1 || game.result) return
+    if (opening || !playing || game.turn !== 1 || game.result) return
     let done = false
     const fallback = () => legalActions(game)[0]
     let worker: Worker | undefined
@@ -109,7 +285,9 @@ export function useComputer(enabled: boolean, level: Difficulty) {
       if (done) return
       done = true
       window.clearTimeout(timer)
-      timer = window.setTimeout(() => play(action), Math.max(0, earliest - performance.now()))
+      timer = window.setTimeout(() => {
+        if (active.current) void commit(local, current => ({ ...current, match: applyAction(current.match, action) }))
+      }, Math.max(0, earliest - performance.now()))
     }
     try {
       worker = new Worker(new URL('./worker.ts', import.meta.url), { type: 'module' })
@@ -119,24 +297,11 @@ export function useComputer(enabled: boolean, level: Difficulty) {
       timer = window.setTimeout(() => receive(fallback()), 7000)
     } catch { receive(fallback()) }
     return () => { done = true; worker?.terminate(); window.clearTimeout(timer) }
-  }, [game, enabled, level, opening])
-  return { game, id: local.id, dice, opening, roll, play, undo, resign, restart: () => setLocal(start()) }
-}
+  }, [local, game, playing, level, opening, commit])
 
-export type Totals = { win: number, draw: number, lose: number }
-const empty = { win: 0, draw: 0, lose: 0 }
-export function useStats(game: Game, seat: Seat, id: string, online: boolean) {
-  const [stats, setStats] = useSaved('scores-v1', { ai: empty, online: empty, ids: [] as string[] })
-  function record(key: keyof Totals) {
-    const current = readValue('scores-v1', stats)
-    if (current.ids.includes(id)) return
-    const kind = online ? 'online' : 'ai'
-    const updated = { ...current, [kind]: { ...current[kind], [key]: current[kind][key] + 1 }, ids: [...current.ids.slice(-30), id] }
-    setStats(updated)
+  return {
+    game, id: local.id, dice, opening, level, nextLevel, legacy: local.legacy,
+    ready, busy, conflict, practice: view.practice, previous: view.previous, warning: view.warning,
+    stats: view.stats, roll, play, undo, resign, restart, setLevel, keepPractice, loadLatest, recordOnline,
   }
-  useEffect(() => {
-    if (!game.result) return
-    record(game.result.winner == null ? 'draw' : game.result.winner === seat ? 'win' : 'lose')
-  }, [game.result, id, online, seat])
-  return { stats, record }
 }

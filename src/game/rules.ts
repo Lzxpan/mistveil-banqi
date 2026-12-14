@@ -4,6 +4,11 @@ export const WIN_SCORE = 3
 export const PATHS: [number[], number[]] = [[9, 20, 14, 2, 25, 12], [22, 11, 17, 29, 6, 19]]
 export const RANKS = ['king', 'guard', 'elephant', 'rook', 'horse', 'cannon', 'pawn'] as const
 
+export function nextSeal(path: number, at: number): number {
+  const route = PATHS[path]!
+  return route[(route.indexOf(at) + 1) % route.length]!
+}
+
 export type Seat = 0 | 1
 export type Side = 'red' | 'black'
 export type Rank = typeof RANKS[number]
@@ -267,8 +272,7 @@ export function applyAction(match: Match, action: Action): Match {
     // Only the moving, revealed piece can claim a seal, never the swapped hidden piece.
     const seal = seals.indexOf(to)
     if (seal !== -1) {
-      const route = PATHS[seal]!
-      seals[seal] = route[(route.indexOf(to) + 1) % route.length]!
+      seals[seal] = nextSeal(seal, to)
       scores[seat]++
       move.claimed = to
     }

@@ -1,0 +1,535 @@
+{
+  "overall": {
+    "games": 300,
+    "plies": 7298,
+    "reasons": {
+      "seals": 300
+    },
+    "starterPoints": [
+      0.473333,
+      0.42,
+      0.526667
+    ],
+    "matchups": [
+      {
+        "seats": [
+          "easy",
+          "normal"
+        ],
+        "wdl": [
+          91,
+          0,
+          9
+        ],
+        "firstWdl": [
+          44,
+          0,
+          6
+        ],
+        "secondWdl": [
+          47,
+          0,
+          3
+        ],
+        "pairs": [
+          41,
+          9,
+          0
+        ],
+        "seat1": [
+          0.91,
+          0.86,
+          0.96
+        ],
+        "difference": [
+          0.82,
+          0.72,
+          0.92
+        ],
+        "firstPlayer": [
+          0.47,
+          0.41,
+          0.53
+        ],
+        "plies": {
+          "mean": 19.65,
+          "median": 18,
+          "max": 49
+        }
+      },
+      {
+        "seats": [
+          "easy",
+          "hard"
+        ],
+        "wdl": [
+          90,
+          0,
+          10
+        ],
+        "firstWdl": [
+          43,
+          0,
+          7
+        ],
+        "secondWdl": [
+          47,
+          0,
+          3
+        ],
+        "pairs": [
+          40,
+          10,
+          0
+        ],
+        "seat1": [
+          0.9,
+          0.84,
+          0.95
+        ],
+        "difference": [
+          0.8,
+          0.68,
+          0.9
+        ],
+        "firstPlayer": [
+          0.46,
+          0.4,
+          0.52
+        ],
+        "plies": {
+          "mean": 21.08,
+          "median": 19,
+          "max": 46
+        }
+      },
+      {
+        "seats": [
+          "normal",
+          "hard"
+        ],
+        "wdl": [
+          55,
+          0,
+          45
+        ],
+        "firstWdl": [
+          27,
+          0,
+          23
+        ],
+        "secondWdl": [
+          28,
+          0,
+          22
+        ],
+        "pairs": [
+          12,
+          31,
+          7
+        ],
+        "seat1": [
+          0.55,
+          0.47,
+          0.64
+        ],
+        "difference": [
+          0.1,
+          -0.06,
+          0.28
+        ],
+        "firstPlayer": [
+          0.49,
+          0.38,
+          0.6
+        ],
+        "plies": {
+          "mean": 32.25,
+          "median": 29,
+          "max": 89
+        }
+      }
+    ],
+    "timingUs": {
+      "easy": {
+        "n": 1996,
+        "median": 30,
+        "p95": 101,
+        "max": 2839
+      },
+      "normal": {
+        "n": 2613,
+        "median": 1081,
+        "p95": 4710,
+        "max": 13265
+      },
+      "hard": {
+        "n": 2689,
+        "median": 9996,
+        "p95": 67697,
+        "max": 226661
+      }
+    }
+  },
+  "unique": 6053,
+  "tactics": {
+    "levels": [
+      "easy",
+      "normal",
+      "hard"
+    ],
+    "actual": [
+      {
+        "moves": 1996,
+        "immediateThird": 19,
+        "takesThird": 19,
+        "replies": 387,
+        "replyOptions": 95,
+        "counter": 49,
+        "samePath": 31,
+        "threats": 153,
+        "canWin": 1,
+        "chosenWin": 1,
+        "impossible": 104,
+        "probabilistic": 6,
+        "guaranteed": 42,
+        "blocked": 22,
+        "expectedBlocks": 22,
+        "chanceOnlyExpected": 1.623076923076923,
+        "skills": {
+          "double": {
+            "opportunities": 200,
+            "held": 183,
+            "used": 138,
+            "late": 42,
+            "seals": 0,
+            "heldThenUsed": 121,
+            "heldThenScored": 0,
+            "heldThenWonOrBlocked": 0
+          },
+          "swap": {
+            "opportunities": 197,
+            "held": 112,
+            "used": 174,
+            "late": 20,
+            "seals": 87,
+            "heldThenUsed": 89,
+            "heldThenScored": 47,
+            "heldThenWonOrBlocked": 1
+          },
+          "diagonal": {
+            "opportunities": 162,
+            "held": 95,
+            "used": 110,
+            "late": 48,
+            "seals": 25,
+            "heldThenUsed": 43,
+            "heldThenScored": 10,
+            "heldThenWonOrBlocked": 6
+          }
+        }
+      },
+      {
+        "moves": 2613,
+        "immediateThird": 136,
+        "takesThird": 136,
+        "replies": 249,
+        "replyOptions": 77,
+        "counter": 69,
+        "samePath": 51,
+        "threats": 89,
+        "canWin": 5,
+        "chosenWin": 5,
+        "impossible": 58,
+        "probabilistic": 6,
+        "guaranteed": 20,
+        "blocked": 20,
+        "expectedBlocks": 20,
+        "chanceOnlyExpected": 3.5114327701284225,
+        "skills": {
+          "double": {
+            "opportunities": 200,
+            "held": 121,
+            "used": 160,
+            "late": 25,
+            "seals": 0,
+            "heldThenUsed": 81,
+            "heldThenScored": 0,
+            "heldThenWonOrBlocked": 0
+          },
+          "swap": {
+            "opportunities": 200,
+            "held": 108,
+            "used": 182,
+            "late": 8,
+            "seals": 117,
+            "heldThenUsed": 90,
+            "heldThenScored": 67,
+            "heldThenWonOrBlocked": 2
+          },
+          "diagonal": {
+            "opportunities": 188,
+            "held": 112,
+            "used": 143,
+            "late": 50,
+            "seals": 35,
+            "heldThenUsed": 67,
+            "heldThenScored": 12,
+            "heldThenWonOrBlocked": 7
+          }
+        }
+      },
+      {
+        "moves": 2689,
+        "immediateThird": 145,
+        "takesThird": 145,
+        "replies": 246,
+        "replyOptions": 78,
+        "counter": 70,
+        "samePath": 45,
+        "threats": 91,
+        "canWin": 6,
+        "chosenWin": 6,
+        "impossible": 52,
+        "probabilistic": 7,
+        "guaranteed": 26,
+        "blocked": 26,
+        "expectedBlocks": 26,
+        "chanceOnlyExpected": 3.4410842323199304,
+        "skills": {
+          "double": {
+            "opportunities": 200,
+            "held": 113,
+            "used": 165,
+            "late": 29,
+            "seals": 0,
+            "heldThenUsed": 78,
+            "heldThenScored": 0,
+            "heldThenWonOrBlocked": 0
+          },
+          "swap": {
+            "opportunities": 200,
+            "held": 109,
+            "used": 184,
+            "late": 8,
+            "seals": 109,
+            "heldThenUsed": 93,
+            "heldThenScored": 61,
+            "heldThenWonOrBlocked": 5
+          },
+          "diagonal": {
+            "opportunities": 187,
+            "held": 100,
+            "used": 155,
+            "late": 46,
+            "seals": 49,
+            "heldThenUsed": 68,
+            "heldThenScored": 20,
+            "heldThenWonOrBlocked": 12
+          }
+        }
+      }
+    ],
+    "common": [
+      {
+        "moves": 6053,
+        "immediateThird": 274,
+        "takesThird": 274,
+        "replies": 758,
+        "replyOptions": 217,
+        "counter": 142,
+        "samePath": 85,
+        "threats": 309,
+        "canWin": 12,
+        "chosenWin": 12,
+        "impossible": 198,
+        "probabilistic": 17,
+        "guaranteed": 82,
+        "blocked": 43,
+        "expectedBlocks": 43,
+        "chanceOnlyExpected": 0.5,
+        "skills": {
+          "double": {
+            "opportunities": 246,
+            "held": 217,
+            "used": 253,
+            "late": 73,
+            "seals": 0
+          },
+          "swap": {
+            "opportunities": 383,
+            "held": 227,
+            "used": 420,
+            "late": 48,
+            "seals": 217
+          },
+          "diagonal": {
+            "opportunities": 474,
+            "held": 303,
+            "used": 363,
+            "late": 120,
+            "seals": 72
+          }
+        }
+      },
+      {
+        "moves": 6053,
+        "immediateThird": 274,
+        "takesThird": 274,
+        "replies": 758,
+        "replyOptions": 217,
+        "counter": 182,
+        "samePath": 128,
+        "threats": 309,
+        "canWin": 12,
+        "chosenWin": 12,
+        "impossible": 198,
+        "probabilistic": 17,
+        "guaranteed": 82,
+        "blocked": 82,
+        "expectedBlocks": 82,
+        "chanceOnlyExpected": 9.355153568780572,
+        "skills": {
+          "double": {
+            "opportunities": 246,
+            "held": 160,
+            "used": 397,
+            "late": 125,
+            "seals": 0
+          },
+          "swap": {
+            "opportunities": 383,
+            "held": 217,
+            "used": 400,
+            "late": 38,
+            "seals": 237
+          },
+          "diagonal": {
+            "opportunities": 474,
+            "held": 288,
+            "used": 352,
+            "late": 119,
+            "seals": 112
+          }
+        }
+      },
+      {
+        "moves": 6053,
+        "immediateThird": 274,
+        "takesThird": 274,
+        "replies": 758,
+        "replyOptions": 217,
+        "counter": 182,
+        "samePath": 128,
+        "threats": 309,
+        "canWin": 12,
+        "chosenWin": 12,
+        "impossible": 198,
+        "probabilistic": 17,
+        "guaranteed": 82,
+        "blocked": 82,
+        "expectedBlocks": 82,
+        "chanceOnlyExpected": 9.713825693757045,
+        "skills": {
+          "double": {
+            "opportunities": 246,
+            "held": 163,
+            "used": 334,
+            "late": 116,
+            "seals": 0
+          },
+          "swap": {
+            "opportunities": 383,
+            "held": 207,
+            "used": 414,
+            "late": 38,
+            "seals": 239
+          },
+          "diagonal": {
+            "opportunities": 474,
+            "held": 285,
+            "used": 354,
+            "late": 118,
+            "seals": 112
+          }
+        }
+      }
+    ],
+    "comparison": {
+      "sameAction": 4670,
+      "bothCounter": 181,
+      "onlyNormal": 1,
+      "onlyHard": 1,
+      "neither": 34
+    },
+    "examples": {
+      "hold": {
+        "id": "0-1-0",
+        "ply": 2,
+        "steps": [
+          [
+            "S",
+            8,
+            9
+          ],
+          [
+            "F",
+            14,
+            -1
+          ],
+          [
+            "F",
+            22,
+            -1
+          ]
+        ],
+        "first": [
+          "double",
+          "swap"
+        ]
+      },
+      "counter": {
+        "id": "0-2-1",
+        "ply": 3,
+        "steps": [
+          [
+            "F",
+            14,
+            -1
+          ],
+          [
+            "S",
+            8,
+            20
+          ],
+          [
+            "S",
+            8,
+            20
+          ]
+        ]
+      },
+      "block": {
+        "id": "0-13-0",
+        "ply": 22,
+        "steps": [
+          [
+            "D",
+            3,
+            10
+          ],
+          [
+            "M",
+            4,
+            12
+          ],
+          [
+            "M",
+            4,
+            12
+          ]
+        ]
+      }
+    }
+  }
+}

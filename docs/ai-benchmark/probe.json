@@ -1,0 +1,15 @@
+{
+  "engine": {
+    "ai.ts": "688ea69a2d6cec867b8f90eb0134a52eb2232921ff7ea0a7f64619fd818a0491",
+    "rules.ts": "877938fb3ff58dc2271aacf23931562b7e9644aa5cabf94070e1179d71345344"
+  },
+  "started": "2026-12-14T08:35:51.870Z",
+  "workers": 3,
+  "finished": "2026-12-14T08:36:43.989Z",
+  "hashes": {
+    "probe-easy-normal.jsonl": "c0046d585e5f030401c3badad6ab7543e4f85b7d1472c9d0a214bda5f8c7eeed",
+    "probe-easy-hard.jsonl": "d12c145805490956f8d93464342650531f4f427652a4cb8c40b24e32059654da",
+    "probe-normal-hard.jsonl": "3acdbeee87121d3d0dfaa37484bcfa6e0b0b56315264568307df4bde0f0ce8f2"
+  },
+  "count": 6053
+}

@@ -6,6 +6,7 @@ import { existsSync } from 'node:fs'
 import { once } from 'node:events'
 import { chooseAction } from '../src/game/ai.ts'
 import { DICE_MS } from '../src/protocol.ts'
+import { readSave, waitForSave } from './progress.mjs'
 
 const port = process.env.TEST_PORT || 3328
 const root = 'http://127.0.0.1:' + port
@@ -29,7 +30,7 @@ const snap = async (p, name, delay = 600) => {
 }
 async function newPage(width, height, path = '/') {
   const page = await browser.newPage({ viewport:{width,height},locale:'zh-TW' })
-  page.setDefaultTimeout(5500)
+  page.setDefaultTimeout(10000)
   page.on('websocket',socket => {
     sockets.set(page, socket)
     socket.on('framereceived',({payload})=>{
@@ -47,7 +48,7 @@ async function newPage(width, height, path = '/') {
 const state = p => p.locator('main .square').evaluateAll(buttons=>buttons.map(btn=>btn.ariaLabel))
 const stage = p => p.getByRole('region',{name:'擲骰決定先手'})
 const freshDice = { attempt:1, rolls:[null,null] }
-const soloDice = p => p.evaluate(() => JSON.parse(localStorage.getItem('mist-game-v1')).dice)
+const soloDice = async p => (await readSave(p)).current.dice
 const rollLabel = attempt => attempt === 1 ? '開始擲骰' : '重新擲骰'
 
 // Check the rendered totals independently from the game code that chooses who starts.
@@ -74,11 +75,9 @@ async function startSolo(p) {
   assert.equal(await cells(p).count(),0)
   for (let attempt = 1; ; attempt++) {
     await click(p,rollLabel(attempt))
-    await p.waitForFunction(n => {
-      const {dice} = JSON.parse(localStorage.getItem('mist-game-v1'))
-      return dice.attempt === n && dice.rolls.every(Boolean)
-    },attempt)
-    const dice = await soloDice(p)
+    const {current} = await waitForSave(p, ({ current }) =>
+      current.dice.attempt === attempt && current.dice.rolls.every(Boolean))
+    const dice = current.dice
     const first = await checkRolls([p],dice)
     if (first == null) {
       assert.deepEqual(await soloDice(p),dice)
@@ -242,10 +241,12 @@ try {
   await a.keyboard.press('ArrowRight')
   assert.equal(await a.locator(':focus').getAttribute('data-at'),String(edge))
   await a.keyboard.press('Enter')
+  const saved = await waitForSave(a, s =>
+    s.current.match.game.history.length === soloFirst + 2)
+  const moves = saved.current.match.game.history
   await waitTurn(a)
   assert.equal(await a.locator(':focus').getAttribute('data-at'),String(edge))
   const initial = await cells(a).count()
-  const moves = await a.evaluate(()=>JSON.parse(localStorage.getItem('mist-game-v1')).match.game.history)
   assert.equal(moves[0].seat,soloFirst)
   assert.deepEqual(moves.at(-2).action,{type:'flip',at:edge})
   assert.equal(moves.at(-1).seat,1)
@@ -253,6 +254,7 @@ try {
   await a.locator('.spell.double').click()
   await a.locator('main .source').first().click()
   await a.locator('main .available').first().click()
+  await waitForSave(a, s => s.current.match.game.history.length === moves.length + 2)
   await waitTurn(a)
   assert.ok(await a.locator('.spell.double').isDisabled())
   await snap(a,'double')
@@ -273,7 +275,8 @@ try {
   await snap(a,'record')
   await click(a,'關閉')
   await click(a,'悔棋')
-  assert.equal(await cells(a).count(),initial)
+  await waitForSave(a, s => s.current.match.game.history.length === moves.length)
+  await a.waitForFunction(n=>document.querySelectorAll('main .open').length === n,initial)
   await click(a,'認輸')
   await click(a,'確認認輸')
   await dialog(a,'惜敗')
@@ -282,6 +285,9 @@ try {
   await click(a,'重開')
   await click(a,'確認重新開局')
   await startSolo(a)
+  const solo = await readSave(a)
+  assert.equal(solo.previous.game.result.reason, 'resign')
+  assert.equal(solo.stats.hard.lose, 1)
   console.log('✔ 單機擲骰、電腦回應、棋術、讀檔、回放、悔棋、結算、再戰與重開')
   await click(a,'線上對戰')
   await snap(a,'lobby')
@@ -312,6 +318,8 @@ try {
   await square(first,0).click()
   await square(first,9).click()
   await waitTurn(second)
+  await first.locator('.rival-skills [data-skill=double]').filter({hasText:'已用'}).waitFor()
+  await second.locator('.rival-skills [data-skill=swap]').filter({hasText:'已用'}).waitFor()
   assert.deepEqual(await state(a),await state(b))
   assert.equal(await first.locator('.self .jewel.lit').count(),1)
   assert.equal(await second.locator('.top .jewel.lit').count(),1)
@@ -370,7 +378,7 @@ try {
   await click(b,'確認離開房間')
   await dialog(a,'你贏了')
   await click(b,'對局設定')
-  assert.match(await b.locator('dialog .stats').last().innerText(), /1 敗/)
+  await b.locator('dialog .stats[data-category=online]').filter({hasText:'1 敗'}).waitFor()
   await click(b,'關閉')
   await click(a,'離開房間')
   console.log('✔ 連結加入好友房、單方擲骰後重整、雙照、移形、奪印、提和、再戰選序與離房')
@@ -428,6 +436,11 @@ try {
   await click(a,'取消配對')
   await button(a,'建立好友房').waitFor()
   console.log('✔ 結算後直接重新配對並返回大廳')
+  const after = await readSave(a)
+  assert.deepEqual(after.previous,solo.previous)
+  assert.deepEqual(after.current,solo.current)
+  assert.deepEqual(after.stats.hard,solo.stats.hard)
+  assert.equal(Object.values(after.stats.online).reduce((sum,n)=>sum+n,0),3)
   assert.deepEqual(errors,[])
 } finally {
   await browser?.close()

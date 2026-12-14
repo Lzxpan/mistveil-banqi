@@ -1,6 +1,10 @@
-import { useState, type CSSProperties, type ReactNode } from 'react'
-import { glyph, isPiece, type Game } from '../game/rules.ts'
+import { useEffect, useState, type CSSProperties, type ReactNode } from 'react'
+import { HEIGHT, WIDTH, glyph, isPiece, nextSeal, type Game } from '../game/rules.ts'
 import { position, sideName } from '../game/table.ts'
+import './seals.css'
+
+const files = Array.from({ length: WIDTH }, (_, i) => position(i)[0])
+const ranks = Array.from({ length: HEIGHT }, (_, i) => position(i * WIDTH).slice(1))
 
 function Corner() {
   return <svg viewBox="0 0 80 80" className="corner" fill="none" aria-hidden="true">
@@ -28,29 +32,51 @@ interface Props {
 }
 export function Board({ game, chosen, options = [], sources = [], onCell, mini, children }: Props) {
   const [focus, setFocus] = useState(0)
+  const [preview, setPreview] = useState<number | null>(null)
+  const rolling = !!children
+  const destinations = game.seals.map((at, path) => nextSeal(path, at))
+  // Replay follows the selected route through time. On the live board a move ends the preview.
+  useEffect(() => {
+    if (!mini) setPreview(null)
+  }, [game.history.length, rolling, mini])
+  useEffect(() => {
+    if (preview == null || rolling) return
+    const closePreview = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape' || !!mini !== !!document.querySelector('dialog[open]')) return
+      e.preventDefault()
+      setPreview(null)
+    }
+    window.addEventListener('keydown', closePreview, true)
+    return () => window.removeEventListener('keydown', closePreview, true)
+  }, [mini, preview, rolling])
   const last = game.history.at(-1)
   const a = last?.action
   const from = a?.type === 'move' ? a.from : -1
   const to = a?.type === 'move' ? a.to : a?.at
   const second = a?.type === 'flip' ? a.second : undefined
   const magic = a?.type === 'move' ? a.skill : second != null ? 'double' : null
-  return <div className={'wood' + (mini ? ' mini' : '')} aria-label="暗棋棋盤">
+  const board = <div className={'wood with-axes' + (mini ? ' mini' : '')} aria-label="暗棋棋盤">
     <div className="filigree"><Corner/><Corner/><Corner/><Corner/></div>
-    <div className="grid" inert={!!children}>
+    <div className="board-files" aria-hidden="true">{files.map(f => <span key={f}>{f}</span>)}</div>
+    <div className="board-ranks" aria-hidden="true">{ranks.map(r => <span key={r}>{r}</span>)}</div>
+    <div className="grid" inert={rolling}>
       {game.board.map((cell, i) => {
         const seal = game.seals.includes(i)
+        const currentSeal = preview != null && game.seals[preview] === i
+        const nextSpot = preview != null && destinations[preview] === i
         const moved = i === to || i === second
         const target = options.includes(i)
         const active = i === chosen
         const mark = game.history.length > 0 && moved
         const swapped = i === from && magic === 'swap'
         const description = isPiece(cell) ? sideName(cell) : cell === null ? '空格' : '暗子'
-        const classes = ['square', seal && 'sealed', mark && 'latest', i === from && 'origin',
+        const classes = ['square', seal && 'sealed', currentSeal && 'route-current', nextSpot && 'route-next',
+          mark && 'latest', i === from && 'origin',
           active && 'chosen', target && 'available', sources.includes(i) && 'source', isPiece(cell) && 'open'].filter(Boolean).join(' ')
         const motion = mini ? '' : swapped ? 'moving' : !mark ? '' : a?.type === 'flip' ? 'flipping' : 'moving'
         const origin = swapped ? to! : from
         const style = { '--dx': origin % 8 - i % 8, '--dy': Math.floor(origin / 8) - Math.floor(i / 8) } as CSSProperties
-        return <button type="button" className={classes} key={i} aria-label={position(i) + ' ' + description + (seal ? ' 靈印' : '') + (target ? ' 可選' : '')}
+        return <button type="button" className={classes} key={i} aria-label={position(i) + ' ' + description + (seal ? ' 靈印' : '') + (target ? ' 可選' : '') + (nextSpot ? ' 下一印' : '')}
           data-at={i} disabled={mini} aria-disabled={!onCell} aria-pressed={active} onClick={() => onCell?.(i)}
           tabIndex={!mini && i === focus ? 0 : -1} onFocus={() => setFocus(i)}
           onKeyDown={e => {
@@ -75,10 +101,22 @@ export function Board({ game, chosen, options = [], sources = [], onCell, mini, 
               {Array.from({length:12}, (_, n) => <i key={n} style={{transform:'rotate(' + n * 30 + 'deg)'}}/>)}
             </span>}
           {seal && <span className="seal-sign"><Jewel lit/></span>}
+          {nextSpot && <span className="next-seal" aria-hidden="true"/>}
           {target && <span className="target"/>}
         </button>
       })}
     </div>
     {children}
   </div>
+  return <>
+    {board}
+    {!rolling && <div className="seal-routes" role="group" aria-label="靈印移動路線">
+      <span>看下一印</span>
+      {game.seals.map((at, path) =>
+        <button key={path} type="button" aria-pressed={preview === path}
+          onClick={() => setPreview(preview === path ? null : path)}>
+          {position(at)} → {position(destinations[path])}
+        </button>)}
+    </div>}
+  </>
 }

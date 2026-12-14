@@ -1,7 +1,10 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { Check, ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight, Copy, Link2, LoaderCircle, Swords, Users, X } from 'lucide-react'
 import { glyph, PATHS, RANKS, type Game, type Result, type Seat, type Side, type Skill } from '../game/rules.ts'
-import { formatMove, opposite, position, replay, skillIds, spells, useSaved, type Totals } from '../game/table.ts'
+import { formatMove, opposite, position, replay, skillIds, spells, useSaved, levels } from '../game/table.ts'
+import type { Stats } from '../game/storage.ts'
+import type { DiceState } from '../protocol.ts'
+import { DiceSummary } from './Dice.tsx'
 import { type useRoom } from '../useRoom.ts'
 import { Board, Jewel } from './Board.tsx'
 import { SearchStatus } from './Online.tsx'
@@ -9,7 +12,7 @@ import { SearchStatus } from './Online.tsx'
 type Network = ReturnType<typeof useRoom>
 
 export function Modal({ title, children, close, wide, notice }: {
-  title: string, children: ReactNode, close: () => void, wide?: boolean, notice: string,
+  title: string, children: ReactNode, close?: () => void, wide?: boolean, notice: string,
 }) {
   const el = useRef<HTMLDialogElement>(null)
   useEffect(() => {
@@ -17,11 +20,11 @@ export function Modal({ title, children, close, wide, notice }: {
     current.showModal()
     return () => current.close()
   }, [])
-  return <dialog ref={el} onCancel={e => { e.preventDefault(); close() }}
-    onClick={e => { if (e.target === el.current) close() }}
+  return <dialog ref={el} onCancel={e => { e.preventDefault(); close?.() }}
+    onClick={e => { if (e.target === el.current) close?.() }}
     aria-label={title} className={wide ? 'wide' : ''}>
     <section className="panel">
-      <button className="icon close" aria-label={title === '與對手聊天' ? '關閉聊天' : '關閉'} onClick={close}><X/></button>
+      {close && <button className="icon close" aria-label={title === '與對手聊天' ? '關閉聊天' : '關閉'} onClick={close}><X/></button>}
       <h2 className="ornament">{title}</h2>
       {children}
       {notice && <div className="toast" role="status">{notice}</div>}
@@ -42,14 +45,15 @@ export function Rules() {
       {tab === 0 ? <>
         <h3><Jewel lit/> 先奪三印，或吃光對方棋子</h3>
         <p>把明子走進發亮的青色印格，就能取得一枚靈印。吃子、移形、踏風都能奪印。直接翻開印格的棋子不計分。</p>
-        <p>奪印後，該枚靈印移到下一格。雙方分別累積，誰先集滿三枚就獲勝。</p>
+        <p>點盤邊的路線可查看印格。例如 B2 → E3 表示奪下 B2 後，這枚印會移到虛線框出的 E3。再點一次或按 Esc 收起預覽。</p>
         <details><summary>查看兩枚靈印的移動路線</summary>
           <p>由左至右為 A–H 欄，由上至下為 1–4 列。兩枚靈印各自循環。</p>
           {PATHS.map(path => <p key={path[0]}>{path.map(position).join(' → ')}</p>)}
         </details>
         <h3>三種棋術，每人每局各一次</h3>
-        <p>首翻定色後，點選棋術再選棋子。每次施術算一手，落子前再點一次棋術可以取消。</p>
+        <p>首翻定色後，點棋術再選棋子。移形與踏風也能先選己方明子。落子前再點一次棋術可取消，完成施術才算一手。</p>
         {skillIds.map(s => <div className="skill-help" key={s}><SpellIcon skill={s}/><div><b>{spells[s].title}</b>　{spells[s].info}</div></div>)}
+        <p>雙照能探明印格，但翻棋不奪印。移形奪印後，留心敵方明子可能用踏風斜吃。點對手名牌下的棋術可查看說明。</p>
       </> : tab === 1 ? <>
         <h3>首翻定色</h3>
         <p>先手翻到哪一色，就代表該方。雙方輪流行動，每手可以翻任一暗子、移動一枚己方明子、吃子，或施展一種棋術。</p>
@@ -63,8 +67,9 @@ export function Rules() {
         <h3>勝負與和局</h3><p>奪得三印、吃光敵子，或令對方無棋可走即獲勝。相同局面且同方行棋出現三次，或連續 60 手未吃子也未翻棋，判為和局。</p>
       </> : <>
         <h3>電腦對戰</h3>
-        <p>點「開始擲骰」後，你和電腦各擲兩顆六面骰，總點數較高的一方先手。同點再點「重新擲骰」。行棋不限時間，可在電腦名稱旁調整難度。</p>
-        <p>悔棋會撤回你最近一手和電腦的回應，先手不變。棋局自動存在這個瀏覽器。</p>
+        <p>點「開始擲骰」後，你和電腦各擲兩顆六面骰，總點數較高的一方先手。同點再點「重新擲骰」。行棋不限時間。第一次擲骰即鎖定難度，此後調整將於下一局生效。</p>
+        <p>悔棋會撤回你最近一手和電腦的回應，先手不變。棋局自動存在這個瀏覽器。若其他分頁已更新進度，可載入最新對局或保留本頁練習。練習局可隨時調整難度，不計戰績。</p>
+        <p>「上一局」保留最近一次結束的正式電腦對戰，包含認輸。中途重開、練習及線上對戰都不會取代它。</p>
         <h3>線上對戰</h3>
         <p>快速配對會尋找同版本的對手。要和指定朋友下棋，請建立好友房，分享房號或邀請連結。</p>
         <p>第一局雙方各自點「開始擲骰」，兩顆骰子總點數高的一方先手。同點時雙方都要再擲一次。起手骰可在棋譜查看。原房再戰時改由雙方選先後手，同選則抽籤。</p>
@@ -79,7 +84,7 @@ export function Rules() {
 
 export const defaults = { sound: true, music: false, hints: true, motion: !window.matchMedia('(prefers-reduced-motion: reduce)').matches }
 export function Settings({ prefs, update, stats }: {
-  prefs: typeof defaults, update: (s: typeof defaults) => void, stats: { ai: Totals, online: Totals }
+  prefs: typeof defaults, update: (s: typeof defaults) => void, stats: Stats
 }) {
   const labels: Record<keyof typeof defaults, string> = { sound: '對局音效', music: '古琴配樂', hints: '標示可走位置', motion: '動態效果' }
   return <>
@@ -88,7 +93,16 @@ export function Settings({ prefs, update, stats }: {
         {labels[k]} <span className="switch"/>
       </button>)}
     <h3>本機戰績</h3>
-    {(['ai', 'online'] as const).map(k => <p key={k} className="stats"><span>{k === 'ai' ? '電腦對戰' : '線上對戰'}</span><b>{stats[k].win} 勝</b><span>{stats[k].lose} 敗</span><span>{stats[k].draw} 和</span></p>)}
+    {(['easy', 'normal', 'hard', 'legacy', 'online'] as const).map(k => {
+      const { win, lose, draw } = stats[k]
+      const total = win + lose + draw
+      const label = k === 'online' ? '線上對戰' : k === 'legacy' ? '未分級' : levels[k]
+      return <p key={k} className="stats" data-category={k}>
+        <span>{label}</span><b>{win} 勝</b><span>{lose} 敗</span><span>{draw} 和</span>
+        <span>{total ? Math.round(win / total * 100) + '%' : '—'}</span>
+      </p>
+    })}
+    <p className="minor">勝率以勝局除以總局數，包含和局。舊版電腦戰績列為未分級，練習局不列入。</p>
   </>
 }
 
@@ -98,12 +112,21 @@ function Captured({ game, side }: { game: Game, side: Side }) {
     <span className={side}>{pieces.map(glyph).join(' ')}</span>
   </div>
 }
-export function HistoryPanel({ game, seat }: { game: Game, seat: Seat }) {
+export function HistoryPanel({ game, seat, dice, label }: {
+  game: Game, seat: Seat, dice: DiceState | null, label: string,
+}) {
   const n = game.history.length
+  const finalMove = game.result && ['seals', 'elimination', 'blocked'].includes(game.result.reason)
   const [ply, set] = useState(n)
   const board = replay(game, ply).game
   const current = board.history.at(-1)
   return <>
+    <div className="replay-title">
+      <span>{label}</span>
+      {game.result && <b>{resultText(game.result, seat)} · {game.scores[seat]} 比 {game.scores[opposite(seat)]}</b>}
+    </div>
+    {dice ? <DiceSummary dice={dice} seat={seat}/> :
+      <p className="center">{(game.history[0]?.seat ?? game.turn) === seat ? '我方先手' : '對手先手'}</p>}
     <Board game={board} mini/>
     <div className="replay-controls">
       <button aria-label="回到開局" disabled={!ply} onClick={() => set(0)}><ChevronsLeft/></button>
@@ -113,8 +136,12 @@ export function HistoryPanel({ game, seat }: { game: Game, seat: Seat }) {
       <button aria-label="最新一步" disabled={ply >= n} onClick={() => set(n)}><ChevronsRight/></button>
     </div>
     <input type="range" aria-label="棋譜進度" min={0} max={n} value={ply} onChange={e => set(Number(e.target.value))} disabled={!n}/>
+    {game.result && n > 0 && <button className="jump" onClick={() => set(n)}>{finalMove ? '跳到決勝手' : '跳到最後一手'}</button>}
     <p className="center">{current ? (current.seat === seat ? '我方' : '對手') + ' · ' + formatMove(current) : '開局 · 尚未翻棋'}</p>
-    <div className="stats"><span>我方靈印　{board.scores[seat]}</span><span>對手靈印　{board.scores[opposite(seat)]}</span></div>
+    {([seat, opposite(seat)]).map(s => <div key={s} className="replay-skills">
+      <b>{s === seat ? '我方' : '對手'}靈印　{board.scores[s]}</b>
+      <span>已用　{board.used[s].map(spell => spells[spell].title).join('、') || '無'}</span>
+    </div>)}
     <Captured game={board} side="red"/><Captured game={board} side="black"/>
   </>
 }
