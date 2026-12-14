@@ -1,9 +1,10 @@
 import { randomBytes, randomInt } from 'node:crypto'
 import { WebSocket, type WebSocketServer } from 'ws'
+import { diceLeader, endOfRoll } from '../src/game/dice.ts'
 import { applyAction, createMatch, type Match, type Result, type Seat } from '../src/game/rules.ts'
 import {
-  PROTOCOL, RECONNECT_MS, ROOM_ALPHABET, TURN_MS,
-  type ChatMessage, type ClientMessage, type Preference, type RoomPlayer, type RoomState, type ServerMessage,
+  DICE_MS, PROTOCOL, RECONNECT_MS, ROOM_ALPHABET, TURN_MS,
+  type ChatMessage, type ClientMessage, type DiceState, type Preference, type RoomPlayer, type RoomState, type ServerMessage,
 } from '../src/protocol.ts'
 
 const IDLE_MS = 15 * 60_000
@@ -28,6 +29,7 @@ interface Room {
   players: [Player, Player | null]
   match: Match | null
   round: number
+  dice: DiceState | null
   chat: ChatMessage[]
   drawOffer: Seat | null
   deadline: number | null
@@ -73,7 +75,7 @@ function broadcast(room: Room, now: number, historyFor?: Seat) {
       players: [publicPlayer(host, 0), guest ? publicPlayer(guest, 1) : null],
       preference: player.preference, opponentReady: room.players[other(seat)]?.preference != null,
       ...(historyFor === seat ? { chat: room.chat } : {}),
-      game: room.match?.game ?? null, round: room.round, drawOffer: room.drawOffer,
+      game: room.match?.game ?? null, round: room.round, dice: room.dice, drawOffer: room.drawOffer,
       deadline: room.deadline, now,
     })
   }
@@ -81,6 +83,7 @@ function broadcast(room: Room, now: number, historyFor?: Seat) {
 
 function beginSelection(room: Room, now: number) {
   room.round++
+  room.dice = room.round === 1 ? { attempt: 1, rolls: [null, null] } : null
   room.chat = []
   room.match = null
   room.deadline = null
@@ -94,16 +97,22 @@ function beginSelection(room: Room, now: number) {
   }
 }
 
-function startIfReady(room: Room, now: number) {
+function startIfReady(room: Room, now: number): boolean {
   const [a, b] = room.players
-  if (room.match || a.socket?.readyState !== WebSocket.OPEN || b?.socket?.readyState !== WebSocket.OPEN ||
-      !a.preference || !b.preference) return
-  const first: Seat = a.preference === b.preference
-    ? randomInt(2) as Seat
-    : a.preference === 'first' ? 0 : 1
+  if (room.match || a.socket?.readyState !== WebSocket.OPEN || b?.socket?.readyState !== WebSocket.OPEN) return false
+  let first: Seat
+  if (room.dice) {
+    const winner = diceLeader(room.dice)
+    if (winner === null || now < endOfRoll(room.dice)) return false
+    first = winner
+  } else {
+    if (!a.preference || !b.preference) return false
+    first = a.preference === b.preference ? randomInt(2) as Seat : a.preference === 'first' ? 0 : 1
+  }
   room.match = createMatch(first, () => randomInt(2 ** 32) / 2 ** 32)
   room.deadline = now + TURN_MS
   room.expires = Infinity
+  return true
 }
 
 function chat(room: Room, seat: Seat, text: unknown, now: number) {
@@ -134,7 +143,7 @@ function finish(room: Room, result: Result, now: number) {
   for (const p of room.players) if (p) p.reconnectUntil = null
 }
 
-export function attachRooms(wss: WebSocketServer, clock: () => number = Date.now) {
+export function attachRooms(wss: WebSocketServer, clock = Date.now, rollDie = () => randomInt(1, 7)) {
   const rooms = new Map<string, Room>()
   const connections = new WeakMap<WebSocket, { room: Room; seat: Seat }>()
   const waitingForPong = new WeakSet<WebSocket>()
@@ -160,6 +169,7 @@ export function attachRooms(wss: WebSocketServer, clock: () => number = Date.now
         dispose(room, '對手未能在期限內重新連線，配對已取消。')
         return false
       }
+      if (room.dice && startIfReady(room, now)) broadcast(room, now)
       return true
     }
     if (room.deadline === null) return true
@@ -261,7 +271,7 @@ export function attachRooms(wss: WebSocketServer, clock: () => number = Date.now
     room = {
       code, mode: msg.type === 'match' ? 'match' : 'private',
       players: [newPlayer(socket, msg.name), null], match: null,
-      chat: [], round: 0, deadline: null, drawOffer: null,
+      chat: [], round: 0, dice: null, deadline: null, drawOffer: null,
       expires: msg.type === 'match' ? Infinity : now + IDLE_MS,
     }
     rooms.set(code, room)
@@ -278,17 +288,36 @@ export function attachRooms(wss: WebSocketServer, clock: () => number = Date.now
     const player = room.players[seat]!
     const opponent = room.players[other(seat)]
     if (!opponent) return error(socket, '正在等待對手加入。')
-    if (msg.type === 'chat' || msg.type === 'order') {
+    if (msg.type === 'chat' || msg.type === 'order' || msg.type === 'roll') {
       if (msg.round !== room.round) return error(socket, '局次已變更，請重新確認。')
       if (opponent.left) return error(socket, '對手已離開房間。')
       if (msg.type === 'chat') return chat(room, seat, msg.text, now)
+      if (msg.type === 'roll') {
+        if (!room.dice || room.match) return error(socket, '現在無法擲骰。')
+        if (Object.keys(msg).length !== 3) return error(socket, '擲骰點數由伺服器決定。')
+        // Keep a tie visible until someone explicitly rolls the next attempt.
+        const tie = room.dice.rolls.every(Boolean) && diceLeader(room.dice) === null && now >= endOfRoll(room.dice)
+        if (msg.attempt !== room.dice.attempt + (tie ? 1 : 0)) return error(socket, '請確認目前的擲骰輪次。')
+        if (tie) room.dice = { attempt: msg.attempt, rolls: [null, null] }
+        if (room.dice.rolls[seat]) return error(socket, '你已擲過本輪的骰子。')
+        room.dice.rolls[seat] = { faces: [rollDie(), rollDie()], at: now }
+        broadcast(room, now)
+        if (diceLeader(room.dice) !== null) {
+          // The periodic sweep also checks this deadline if the timer fires a millisecond early.
+          setTimeout(() => {
+            if (rooms.get(room.code) === room && !room.match) checkTime(room, clock())
+          }, DICE_MS).unref()
+        }
+        return
+      }
+      if (room.dice) return error(socket, '第一局須擲骰決定先手。')
       if (room.match || player.preference) return error(socket, '本局的先後手選擇已鎖定。')
       if (msg.preference !== 'first' && msg.preference !== 'second') return error(socket, '請選擇先手或後手。')
       player.preference = msg.preference
       startIfReady(room, now)
       return broadcast(room, now)
     }
-    if (!room.match) return error(socket, '請等候雙方確認先後手。')
+    if (!room.match) return error(socket, room.dice ? '請等候擲骰結果。' : '請等候雙方確認先後手。')
     const { game } = room.match
     if (game.result) {
       if (msg.type !== 'rematch') return error(socket, '本局已結束。')

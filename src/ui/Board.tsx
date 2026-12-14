@@ -1,4 +1,4 @@
-import { useState, type CSSProperties } from 'react'
+import { useState, type CSSProperties, type ReactNode } from 'react'
 import { glyph, isPiece, type Game } from '../game/rules.ts'
 import { position, sideName } from '../game/table.ts'
 
@@ -24,8 +24,9 @@ interface Props {
   sources?: number[]
   onCell?: (at: number) => void
   mini?: boolean
+  children?: ReactNode
 }
-export function Board({ game, chosen, options = [], sources = [], onCell, mini }: Props) {
+export function Board({ game, chosen, options = [], sources = [], onCell, mini, children }: Props) {
   const [focus, setFocus] = useState(0)
   const last = game.history.at(-1)
   const a = last?.action
@@ -35,7 +36,7 @@ export function Board({ game, chosen, options = [], sources = [], onCell, mini }
   const magic = a?.type === 'move' ? a.skill : second != null ? 'double' : null
   return <div className={'wood' + (mini ? ' mini' : '')} aria-label="暗棋棋盤">
     <div className="filigree"><Corner/><Corner/><Corner/><Corner/></div>
-    <div className="grid">
+    <div className="grid" inert={!!children}>
       {game.board.map((cell, i) => {
         const seal = game.seals.includes(i)
         const moved = i === to || i === second
@@ -78,5 +79,6 @@ export function Board({ game, chosen, options = [], sources = [], onCell, mini }
         </button>
       })}
     </div>
+    {children}
   </div>
 }

@@ -1,6 +1,8 @@
 import { useEffect, useState } from 'react'
 import { applyAction, createMatch, glyph, legalActions, type Action, type Game, type Match, type MoveRecord, type Piece, type Seat, type Skill } from './rules.ts'
 import type { Difficulty } from './ai.ts'
+import type { DiceState } from '../protocol.ts'
+import { diceLeader, endOfRoll, rollAgainstComputer } from './dice.ts'
 
 export const levels: Record<Difficulty, string> = { easy: '初階', normal: '中階', hard: '高階' }
 export const spells: Record<Skill, { title: string, sub: string, info: string }> = {
@@ -50,13 +52,39 @@ export function replay(game: Game, ply: number): Match {
   return game.history.slice(0, ply).reduce((prev, record) => applyAction(prev, record.action), match)
 }
 
-type Local = { match: Match, id: number }
-const start = (): Local => ({ match: createMatch(), id: Date.now() })
+type Local = { match: Match, id: number, dice: DiceState | null, opening: boolean }
+const start = (): Local => ({
+  match: createMatch(), id: Date.now(), dice: { attempt: 1, rolls: [null, null] }, opening: true,
+})
+function resumeOrStart(): Local {
+  const saved = readValue<Local | null>('game-v1', null)
+  if (!saved) return start()
+  if (saved.opening !== undefined) return saved
+  // Older saves with a move or result already have a first player.
+  if (saved.match.game.history.length || saved.match.game.result) return { ...saved, dice: null, opening: false }
+  return start()
+}
 export function useComputer(enabled: boolean, level: Difficulty) {
-  const [local, setLocal] = useState<Local>(() => readValue('game-v1', null) ?? start())
-  const { match } = local
+  const [local, setLocal] = useState(resumeOrStart)
+  const { match, dice, opening } = local
   const { game } = match
   useEffect(() => saveValue('game-v1', local), [local])
+  const roll = () => {
+    if (!opening || !dice || !enabled) return
+    const next = rollAgainstComputer(dice, Date.now())
+    if (next !== dice) setLocal({ ...local, dice: next })
+  }
+  useEffect(() => {
+    if (!opening || !dice) return
+    const first = diceLeader(dice)
+    if (first == null) return
+    // Keep the result across reloads. CSS animation and audio never advance play.
+    const timer = window.setTimeout(() => {
+      setLocal(current => current.dice === dice && current.opening
+        ? { ...current, opening: false, match: createMatch(first) } : current)
+    }, Math.max(0, endOfRoll(dice) - Date.now()))
+    return () => window.clearTimeout(timer)
+  }, [opening, dice])
   const play = (action: Action) => setLocal({ ...local, match: applyAction(match, action) })
   const undo = () => {
     const ply = game.history.findLastIndex(move => move.seat === 0)
@@ -71,7 +99,7 @@ export function useComputer(enabled: boolean, level: Difficulty) {
     ...local, match: { ...match, game: { ...game, result: { reason: 'resign', winner: 1 } } },
   })
   useEffect(() => {
-    if (!enabled || game.turn !== 1 || game.result) return
+    if (opening || !enabled || game.turn !== 1 || game.result) return
     let done = false
     const fallback = () => legalActions(game)[0]
     let worker: Worker | undefined
@@ -91,8 +119,8 @@ export function useComputer(enabled: boolean, level: Difficulty) {
       timer = window.setTimeout(() => receive(fallback()), 7000)
     } catch { receive(fallback()) }
     return () => { done = true; worker?.terminate(); window.clearTimeout(timer) }
-  }, [game, enabled, level])
-  return { game, id: local.id, play, undo, resign, restart: () => setLocal(start()) }
+  }, [game, enabled, level, opening])
+  return { game, id: local.id, dice, opening, roll, play, undo, resign, restart: () => setLocal(start()) }
 }
 
 export type Totals = { win: number, draw: number, lose: number }

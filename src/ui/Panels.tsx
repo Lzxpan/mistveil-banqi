@@ -63,10 +63,12 @@ export function Rules() {
         <h3>勝負與和局</h3><p>奪得三印、吃光敵子，或令對方無棋可走即獲勝。相同局面且同方行棋出現三次，或連續 60 手未吃子也未翻棋，判為和局。</p>
       </> : <>
         <h3>電腦對戰</h3>
-        <p>你先手，不限時間。點選電腦名稱旁的難度即可調整。悔棋會撤回你最近一手和電腦的回應。棋局自動存在這個瀏覽器。</p>
+        <p>點「開始擲骰」後，你和電腦各擲兩顆六面骰，總點數較高的一方先手。同點再點「重新擲骰」。行棋不限時間，可在電腦名稱旁調整難度。</p>
+        <p>悔棋會撤回你最近一手和電腦的回應，先手不變。棋局自動存在這個瀏覽器。</p>
         <h3>線上對戰</h3>
         <p>快速配對會尋找同版本的對手。要和指定朋友下棋，請建立好友房，分享房號或邀請連結。</p>
-        <p>每局開始前各自確認先手或後手。若選擇相同，由伺服器抽籤決定。選序、對局到結算都能聊天，聊天時不會暫停倒數。再戰會清空聊天並重新選序。</p>
+        <p>第一局雙方各自點「開始擲骰」，兩顆骰子總點數高的一方先手。同點時雙方都要再擲一次。起手骰可在棋譜查看。原房再戰時改由雙方選先後手，同選則抽籤。</p>
+        <p>從擲骰到結算都能聊天，聊天時不會暫停倒數。再戰會清空聊天。</p>
         <p>每手限時 60 秒，逾時判負。暫時離線有 30 秒可接回，行棋倒數仍會繼續。主動離房視為認輸。對方提和時繼續落子即為婉拒。</p>
         <h3>操作提示</h3>
         <p>點己子可查看合法落點。再點同一子或按 Esc 取消。用方向鍵移動焦點，按 Enter 落子。棋譜可查看吃子、棋術與每一手的盤面。</p>
@@ -138,7 +140,7 @@ export function Lobby({ net, invite }: { net: Network, invite: string }) {
     <LoaderCircle className="spinner"/>
     {reconnecting || connecting || !room ? <h3>{reconnecting ? '正在重新連線' : '正在連線'}</h3> : <SearchStatus mode={room.mode}/>}
     {room?.mode === 'private' && <>
-      <p>分享房號或邀請連結，棋友加入後即可選序。</p>
+      <p>分享房號或邀請連結，棋友加入後即可擲骰。</p>
       <button className="code" onClick={() => share(room.code)}>{room.code}{copied === room.code ? <Check/> : <Copy/>}</button>
       <button className="primary" onClick={() => share(url)}>{copied === url ? <><Check/>已複製連結</> : <><Link2/>複製邀請連結</>}</button>
       {location.hostname.endsWith('.preview.chatgpt.site') && <p className="minor">這是私人預覽，受邀者也需要有此站的存取權。</p>}
@@ -154,7 +156,7 @@ export function Lobby({ net, invite }: { net: Network, invite: string }) {
       <input aria-label="房號" placeholder="輸入 6 碼房號" maxLength={6} autoComplete="off" value={code} onChange={e => setCode(e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, ''))}/>
       <button className={code.length === 6 ? 'primary' : 'secondary'} disabled={code.length !== 6} type="submit">加入房間</button>
     </form>
-    <p className="center minor">雙方確認先後手後開局，每手 60 秒。<br/>配對成功即可與對手聊天。</p>
+    <p className="center minor">第一局擲骰決定先手，每手 60 秒。<br/>配對成功即可與對手聊天。</p>
   </div>
 }
 

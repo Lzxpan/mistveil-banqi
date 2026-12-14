@@ -1,5 +1,5 @@
 type Cue = 'select' | 'flip' | 'move' | 'capture' | 'seal' | 'double' | 'swap' |
-  'diagonal' | 'win' | 'lose' | 'draw' | 'start'
+  'diagonal' | 'win' | 'lose' | 'draw' | 'start' | 'dice'
 type Voice = 'wood' | 'jade' | 'bell' | 'string' | 'wind'
 
 // Frequency, amplitude and time to decay by 60 dB. The wooden board has
@@ -159,6 +159,13 @@ function createEngine(ctx: AudioContext) {
       hit('bell', pitch, .128, i * .124))
     const drift = Math.random() * 1.2 - .6
     switch (cue) {
+      case 'dice':
+        hit('jade', 8 + drift, .11)
+        for (const [i, time] of [.37, .47, .73, .83, .95, 1.05].entries()) {
+          hit('wood', (i % 2 ? 9 : 5) + drift, .22 - i * .028, time)
+          hit('jade', 7 + drift, .09 - i * .014, time + .016)
+        }
+        break
       case 'select': hit('jade', -2 + drift, .12); break
       case 'flip':
         hit('wood', 6 + drift, .23)

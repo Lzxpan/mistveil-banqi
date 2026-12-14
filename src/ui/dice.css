@@ -1,0 +1,133 @@
+/* The dice sit directly above the table. Leave the inlaid rim and the
+   surrounding player controls visible while the grid is locked. */
+.dice-stage {
+  --size:clamp(26px,9.6cqw,102px);
+  position:absolute; inset:2.65cqw; z-index:4; display:grid; grid-template-rows:72% 28%;
+  background:radial-gradient(ellipse at 50% 42%,#07252dcd 8%,#0b202bb8 55%,#000e17ba),
+    linear-gradient(180deg,#011b2663,transparent 40%,#04171d78);
+  overflow:hidden; color:var(--paper); text-shadow:0 1px 5px #020b11;
+}
+.dice-duel {
+  display:grid; grid-template-columns:1fr 8% 1fr;
+  padding:3% 5% 0; text-align:center; min-height:0; position:relative;
+}
+.dice-divider { display:flex; align-items:center; flex-direction:column; justify-content:center; gap:1.7cqw; font-size:3.3cqw; color:#fbdb9e }
+.dice-divider::before,.dice-divider::after {
+  content:''; height:28%; width:1px; background:linear-gradient(transparent,#e9c786c9);
+}
+.dice-divider::after { transform:rotate(180deg) }
+.dice-side {
+  display:grid; grid-template-rows:22% 54% 24%; justify-items:center; align-items:center; position:relative;
+}
+.dice-side strong { display:flex; align-items:center; gap:1.1cqw; font:700 clamp(14px,3.1cqw,32px)/1.2 var(--serif); color:#ffe5af; letter-spacing:.13em; padding-left:.13em }
+.dice-side strong::before,.dice-side strong::after {
+  content:''; width:.72cqw; aspect-ratio:1; background:currentColor; border:1px solid currentColor;
+  transform:rotate(45deg); box-shadow:0 0 .7cqw #f7cb8388;
+}
+.dice-side.jade strong { color:#bcf6e5 }
+.dice-count { color:#e6e8e1; font:500 clamp(12px,2cqw,21px)/1.5 var(--serif); letter-spacing:.07em }
+.settled .dice-count {
+  font:600 clamp(13px,2.5cqw,26px)/1.35 var(--serif); font-variant-numeric:tabular-nums;
+  display:flex; align-items:baseline; gap:.55em; letter-spacing:0; white-space:nowrap;
+}
+.dice-count b { font:700 1.45em/1 var(--serif); color:#ffda91 }
+.jade .dice-count b { color:#97f0dd }
+.dice-action { align-self:center; justify-self:center; margin-bottom:2.45cqw; z-index:2; text-align:center }
+.dice-action button {
+  min-height:0; margin:0; min-width:clamp(115px,26cqw,265px); border-radius:clamp(5px,.85cqw,9px);
+  padding:0 3.4cqw; height:clamp(36px,6.75cqw,68px); font:700 clamp(15px,2.6cqw,26px)/1.2 var(--serif);
+  box-shadow:inset 0 0 0 1px #ffe8ac, inset 0 0 0 4px #d4a46054, 0 3px 0 #8a5d2f,0 5px 16px #010b12ab;
+}
+.dice-action .primary { background:linear-gradient(175deg,#ffefc6,#eec37a); color:#392711 }
+.dice-action .secondary { box-shadow:none; background:#0a262eaa; font-size:clamp(14px,2.1cqw,20px) }
+.dice-action p {
+  margin:0; color:var(--gold); font:700 clamp(16px,3cqw,32px)/1.4 var(--serif); letter-spacing:.08em;
+  background:linear-gradient(90deg,transparent,#08212dba 25% 75%,transparent); padding:.15em 1.6em;
+}
+.dice-tie { position:absolute; left:50%; top:61%; transform:translate(-50%,-50%); color:var(--gold); font:700 clamp(12px,1.9cqw,17px) var(--serif) }
+.dice-tray { display:flex; justify-content:center; gap:3.9cqw }
+.die {
+  position:relative; width:var(--size); height:var(--size); perspective:calc(var(--size) * 8);
+  --side:1; --lag:0ms; --lean:-8deg;
+}
+.die:nth-child(2) { --side:-1; --lag:100ms; --lean:8deg }
+.die::before {
+  content:''; position:absolute; inset:5% 0 -8%; transform:translateY(6%); border-radius:17%;
+  background:#010e13b8; filter:blur(.6cqw);
+}
+.die-hop,.die-cube { width:100%; height:100%; transform-style:preserve-3d }
+.die-cube { transform:rotateX(var(--rx)) rotateY(var(--ry)) }
+.ready .die-hop { transform:rotateZ(var(--lean)) rotateX(-16deg) rotateY(calc(var(--side) * 19deg)) }
+.ready .die::before { transform:translateY(12%) rotate(var(--lean)) }
+.die-face {
+  position:absolute; inset:0; display:grid; grid-template:repeat(3,1fr) / repeat(3,1fr);
+  place-items:center; padding:13%; background:linear-gradient(140deg,#fffdf0 5%,#ffedc7 62%,#e4c295);
+  border-radius:14%; box-shadow:inset 0 0 0 1px #fff4da,inset 0 0 .8cqw #cb9658b8;
+  transform-style:preserve-3d; backface-visibility:hidden; -webkit-backface-visibility:hidden;
+}
+.die-face::before {
+  content:''; position:absolute; inset:1%; transform:translateZ(calc(var(--size) * -.035));
+  border-radius:8%; background:#e4cda6;
+}
+.jade .die-face::before { background:#22605a }
+.jade .die-face {
+  background:linear-gradient(143deg,#2b776b 1%,#0e544e 42%,#082f32);
+  box-shadow:inset 0 0 0 1px #68998c,inset 0 0 .9cqw #7fd7b344;
+}
+.die-face i { display:block; width:66%; aspect-ratio:1; border-radius:50%; background:#15353b; box-shadow:inset 0 .24cqw .32cqw #020e17bf,0 .12cqw .1cqw #fff6e1 }
+.f1 i { width:97%; background:#be3d26 }
+.f4 i { background:#b83d28 }
+.jade .die-face i { background:#ffebb8; box-shadow:inset 0 .17cqw .21cqw #a77b43,0 .15cqw .1cqw #041d22 }
+.jade .f1 i { background:#fed381 }
+.f1 { transform:translateZ(calc(var(--size) / 2)) }
+.f2 { transform:rotateX(90deg) translateZ(calc(var(--size) / 2)) }
+.f3 { transform:rotateY(90deg) translateZ(calc(var(--size) / 2)) }
+.f4 { transform:rotateY(-90deg) translateZ(calc(var(--size) / 2)) }
+.f5 { transform:rotateX(-90deg) translateZ(calc(var(--size) / 2)) }
+.f6 { transform:rotateY(180deg) translateZ(calc(var(--size) / 2)) }
+.rolling .die-hop,.rolling .die-cube,.rolling .die::before {
+  animation:dice-tumble 1100ms calc(var(--lag) + var(--elapsed)) cubic-bezier(.15,.53,.25,1) both;
+}
+.rolling .die-hop { animation-name:dice-bounce; animation-timing-function:linear }
+.rolling .die::before { animation-name:dice-shadow; animation-timing-function:linear }
+.leads .dice-tray { filter:drop-shadow(0 0 1cqw #ffc85b66) }
+.leads .dice-count { text-shadow:0 0 1em #fed4878f }
+.dice-summary { display:flex; gap:5px 16px; align-items:center; justify-content:center; flex-wrap:wrap; margin-bottom:18px; color:#d8e9e5; font-size:14px }
+.dice-summary b { display:flex; align-items:center; gap:.5em; color:var(--gold) }
+.actions .chat-control { margin:0; width:auto; min-height:0 }
+@keyframes dice-tumble {
+  0% { transform:rotateX(calc(var(--rx) - 720deg)) rotateY(calc(var(--ry) + var(--side)*720deg)) rotateZ(-33deg) }
+  48% { transform:rotateX(calc(var(--rx) - 124deg)) rotateY(calc(var(--ry) + var(--side)*138deg)) rotateZ(16deg) }
+  76% { transform:rotateX(calc(var(--rx) + 14deg)) rotateY(calc(var(--ry) - var(--side)*10deg)) rotateZ(-4deg) }
+  91% { transform:rotateX(calc(var(--rx) - 4deg)) rotateY(calc(var(--ry) + var(--side)*3deg)) }
+  100% { transform:rotateX(var(--rx)) rotateY(var(--ry)) rotateZ(0deg) }
+}
+@keyframes dice-bounce {
+  0% { transform:translate(calc(var(--side)*-40%),-64%) scale(.87); animation-timing-function:ease-in }
+  34% { transform:translate(calc(var(--side)*-12%),2%); animation-timing-function:ease-out }
+  51% { transform:translate(0,-31%); animation-timing-function:ease-in }
+  66% { transform:translate(calc(var(--side)*6%),0); animation-timing-function:ease-out }
+  76% { transform:translate(calc(var(--side)*3%),-10%); animation-timing-function:ease-in }
+  86% { transform:translateY(0); animation-timing-function:ease-out }
+  93% { transform:translateY(-3%); animation-timing-function:ease-in }
+  100% { transform:translateY(0) }
+}
+@keyframes dice-shadow {
+  0%,51% { opacity:.3; transform:scale(.76) }
+  34%,66%,86%,100% { opacity:1; transform:translateY(6%) }
+  76% { opacity:.7; transform:scale(.94) }
+}
+@container (max-width:510px) {
+  .dice-stage { grid-template-rows:70% 30% }
+  .dice-duel { padding:1.5% 2% 0 }
+  .dice-tray { gap:4.6cqw }
+  .dice-action { margin-bottom:1cqw }
+  .dice-side strong { gap:1.8cqw }
+  .settled .dice-count { gap:.3em }
+  .dice-summary b { flex-basis:100%; justify-content:center }
+}
+@supports not (transform-style:preserve-3d) {
+  .die-face:not(.upper) { display:none }
+  .die-face.upper,.die-cube,.ready .die-hop { transform:none }
+  .die-face::before { display:none }
+}

@@ -4,14 +4,17 @@ import test, { type TestContext } from 'node:test'
 import { WebSocket, WebSocketServer } from 'ws'
 import { attachRooms } from '../server/rooms.ts'
 import {
-  PROTOCOL, RECONNECT_MS, ROOM_ALPHABET, TURN_MS,
+  DICE_MS, PROTOCOL, RECONNECT_MS, ROOM_ALPHABET, TURN_MS,
   type ClientMessage, type RoomState, type ServerMessage,
 } from '../src/protocol.ts'
 
-async function setup(t: TestContext) {
+const roll = { type: 'roll', round: 1, attempt: 1 } as const
+
+async function setup(t: TestContext, faces = [6, 4, 1, 5]) {
   const wss = new WebSocketServer({ host: '127.0.0.1', port: 0, maxPayload: 4096 })
   let time = 1_800_000_000_000
-  attachRooms(wss, () => time)
+  let face = 0
+  attachRooms(wss, () => time, () => faces[face++ % faces.length]!)
   await once(wss, 'listening')
   t.after(() => {
     for (const socket of wss.clients) socket.terminate()
@@ -57,6 +60,7 @@ async function setup(t: TestContext) {
     a.send({ type: 'create', name: '棋手甲', version: PROTOCOL })
     const waiting = await a.state()
     assert.equal(waiting.game, null)
+    assert.equal(waiting.dice, null)
     assert.equal(waiting.round, 0)
     assert.deepEqual(waiting.chat, [])
     assert.equal(waiting.deadline, null)
@@ -71,6 +75,7 @@ async function setup(t: TestContext) {
       assert.equal(state.game, null)
       assert.equal(state.deadline, null)
       assert.equal(state.round, 1)
+      assert.deepEqual(state.dice, { attempt: 1, rolls: [null, null] })
       assert.equal(state.preference, null)
       assert.equal(state.opponentReady, false)
     }
@@ -82,18 +87,23 @@ async function setup(t: TestContext) {
 
   async function duel() {
     const { a, b } = await pair()
-    a.send({ type: 'order', round: 1, preference: 'first' })
+    a.send(roll)
     const [self, opponent] = await Promise.all([a.state(), b.state()])
-    assert.equal(self.preference, 'first')
-    assert.equal(self.opponentReady, false)
-    assert.equal(opponent.opponentReady, true)
-    assert.equal(opponent.preference, null)
-    assert.ok(!JSON.stringify(opponent).includes('"first"'))
+    assert.deepEqual(self.dice, { attempt: 1, rolls: [{ faces: [6, 4], at: time }, null] })
+    assert.deepEqual(self.dice, opponent.dice)
     assert.equal(opponent.game, null)
     assert.equal(opponent.deadline, null)
-    b.send({ type: 'order', round: 1, preference: 'second' })
+    b.send(roll)
+    const [last, seen] = await Promise.all([b.state(), a.state()])
+    assert.deepEqual(last.dice?.rolls[1], { faces: [1, 5], at: time })
+    assert.deepEqual(seen.dice, last.dice)
+    assert.equal(last.game, null)
+    assert.equal(last.deadline, null)
+    time += DICE_MS
     const [first, second] = await Promise.all([a.state(), b.state()])
     assert.equal(first.game?.turn, 0)
+    assert.deepEqual(first.dice, last.dice)
+    assert.deepEqual(second.dice, last.dice)
     assert.equal(first.deadline, time + TURN_MS)
     assert.deepEqual(first.game, second.game)
     assert.ok(!JSON.stringify(first).includes('"deck"'))
@@ -104,6 +114,125 @@ async function setup(t: TestContext) {
 }
 
 const limit = { timeout: 5000 }
+
+test('第一局只接受本人手動擲骰，拒絕自填、代擲、重複、過期和跳號指令', limit, async t => {
+  const { pair, advance } = await setup(t)
+  const { a, b, first } = await pair()
+  for (const command of [
+    { type: 'order', round: 1, preference: 'first' },
+    { ...roll, faces: [6, 6] }, { ...roll, seat: 1 }, { ...roll, at: first.now },
+    { ...roll, round: 2 }, { ...roll, attempt: 0 }, { ...roll, attempt: 2 }, { ...roll, attempt: '1' },
+  ]) {
+    a.socket.send(JSON.stringify(command))
+    await a.expectError()
+  }
+  a.send(roll)
+  const firstRoll = await a.state()
+  assert.deepEqual(firstRoll.dice?.rolls, [{ faces: [6, 4], at: first.now }, null])
+  assert.deepEqual((await b.state()).dice, firstRoll.dice)
+  advance(2 * DICE_MS)
+  a.send(roll)
+  await a.expectError(/已擲/)
+  b.send({ ...roll, attempt: 2 })
+  await b.expectError()
+  b.send(roll)
+  const lastRoll = await b.state()
+  assert.deepEqual(lastRoll.dice?.rolls[1], { faces: [1, 5], at: first.now + 2 * DICE_MS })
+  assert.deepEqual((await a.state()).dice, lastRoll.dice)
+  b.send(roll)
+  await b.expectError(/已擲/)
+  advance(DICE_MS)
+  assert.equal((await a.state()).game?.turn, 0)
+  assert.equal((await b.state()).game?.turn, 0)
+  a.send({ ...roll, attempt: 2 })
+  await a.expectError()
+})
+
+test('合計相同要各自手動重擲，延時前禁止操作，延時後仍保留骰果直到下一輪第一擲', limit, async t => {
+  const { pair, connect, advance } = await setup(t, [3, 4, 6, 1, 5, 5, 6, 4, 1, 2, 3, 5])
+  const { a, b, second } = await pair()
+  a.send(roll)
+  await Promise.all([a.state(), b.state()])
+  advance(1500)
+  b.send(roll)
+  const tie = await b.state()
+  assert.deepEqual((await a.state()).dice, tie.dice)
+  assert.deepEqual(tie.dice?.rolls.map(r => r?.faces), [[3, 4], [6, 1]])
+  const next = { ...roll, attempt: 2 }
+  advance(DICE_MS - 1)
+  b.send(next)
+  await b.expectError()
+  advance(TURN_MS)
+  const guest = await connect()
+  guest.send({ type: 'resume', code: second.code, token: second.token, version: PROTOCOL })
+  assert.equal((await b.read()).type, 'left')
+  const waiting = await guest.state()
+  assert.equal(waiting.game, null)
+  assert.equal(waiting.deadline, null)
+  assert.deepEqual(waiting.dice, tie.dice)
+  assert.deepEqual((await a.state()).dice, tie.dice)
+  a.send(roll)
+  await a.expectError()
+  a.send({ ...roll, attempt: 3 })
+  await a.expectError()
+  guest.send(next)
+  const reroll = await guest.state()
+  assert.deepEqual(reroll.dice, { attempt: 2, rolls: [null, { faces: [5, 5], at: reroll.now }] })
+  assert.deepEqual((await a.state()).dice, reroll.dice)
+  a.send(roll)
+  await a.expectError()
+  a.send(next)
+  assert.deepEqual((await a.state()).dice?.rolls.map(r => r?.faces), [[6, 4], [5, 5]])
+  assert.equal((await guest.state()).game, null)
+  advance(DICE_MS)
+  const third = { ...roll, attempt: 3 }
+  a.send(third)
+  assert.deepEqual((await a.state()).dice?.rolls.map(r => r?.faces), [[1, 2], undefined])
+  assert.equal((await guest.state()).game, null)
+  guest.send(third)
+  const final = await a.state()
+  assert.equal(final.dice?.attempt, 3)
+  assert.equal((await guest.state()).deadline, null)
+  advance(DICE_MS)
+  const started = await a.state()
+  assert.equal(started.game?.turn, 1)
+  assert.equal(started.deadline, final.now + DICE_MS + TURN_MS)
+  assert.deepEqual(started.game, (await guest.state()).game)
+  assert.deepEqual(started.dice, final.dice)
+})
+
+test('重連保留單方與雙方點數，展示期結束時若有人離線須等他回來才開始完整倒數', limit, async t => {
+  const { pair, connect, advance } = await setup(t)
+  const { a, b, first } = await pair()
+  const resume = { type: 'resume', code: first.code, token: first.token, version: PROTOCOL } as const
+  a.send(roll)
+  const one = await b.state()
+  await a.state()
+  a.socket.close()
+  assert.equal((await b.state()).players[0].online, false)
+  const rejoined = await connect()
+  rejoined.send(resume)
+  assert.deepEqual((await rejoined.state()).dice, one.dice)
+  assert.deepEqual((await b.state()).dice, one.dice)
+  rejoined.send(roll)
+  await rejoined.expectError()
+  b.send(roll)
+  const two = await rejoined.state()
+  await b.state()
+  advance(1000)
+  rejoined.socket.close()
+  assert.equal((await b.state()).game, null)
+  advance(DICE_MS * 2)
+  b.send({ type: 'play', round: 1, ply: 0, action: { type: 'flip', at: 0 } })
+  await b.expectError(/擲骰/)
+  const restored = await connect()
+  restored.send(resume)
+  const started = await restored.state()
+  assert.deepEqual(started.dice, two.dice)
+  assert.equal(started.game?.turn, 0)
+  assert.equal(started.deadline, started.now + TURN_MS)
+  assert.deepEqual((await b.state()).game, started.game)
+})
 
 test('私房隱藏牌堆、拒絕第三人、錯誤回合與非法或過期步驟', limit, async t => {
   const { duel, connect, advance } = await setup(t)
@@ -192,11 +321,21 @@ test('和棋只能由對手回覆，再戰雙方同意才重置棋局並重新�
   const choosing = await both()
   assert.equal(choosing.round, 2)
   assert.equal(choosing.game, null)
+  assert.equal(choosing.dice, null)
   assert.equal(choosing.deadline, null)
   assert.equal(choosing.preference, null)
   assert.equal(choosing.opponentReady, false)
+  b.send({ ...roll, round: 2 })
+  await b.expectError()
   b.send({ type: 'order', round: 2, preference: 'first' })
-  assert.equal((await both()).opponentReady, true)
+  const [opponent, self] = await Promise.all([a.state(), b.state()])
+  assert.equal(self.preference, 'first')
+  assert.equal(self.opponentReady, false)
+  assert.equal(opponent.opponentReady, true)
+  assert.equal(opponent.preference, null)
+  assert.ok(!JSON.stringify(opponent).includes('"first"'))
+  assert.equal(opponent.game, null)
+  assert.equal(opponent.deadline, null)
   a.send({ type: 'order', round: 2, preference: 'second' })
   const next = await both()
   assert.equal(next.game?.turn, 1)
@@ -243,7 +382,7 @@ test('伺服器倒數逾時判負，主動離房計認輸', limit, async t => {
 })
 
 test('快速配對與私房隔離，連線搜尋可超過九十秒，私人閒置房間自動清理', limit, async t => {
-  const { connect, advance } = await setup(t)
+  const { connect, advance } = await setup(t, [4, 4, 6, 1])
   const [a, b, c] = await Promise.all([connect(), connect(), connect()])
   a.send({ type: 'create', version: PROTOCOL })
   const host = await a.state()
@@ -262,13 +401,24 @@ test('快速配對與私房隔離，連線搜尋可超過九十秒，私人閒�
   assert.equal(pair.mode, 'match')
   assert.equal(pair.round, 1)
   assert.equal(pair.game, null)
+  assert.deepEqual(pair.dice, { attempt: 1, rolls: [null, null] })
   assert.deepEqual((await b.state()).game, pair.game)
-  b.send({ type: 'order', round: 1, preference: 'second' })
-  assert.equal((await b.state()).game, null)
-  assert.equal((await c.state()).opponentReady, true)
-  c.send({ type: 'order', round: 1, preference: 'second' })
+  c.send(roll)
+  assert.deepEqual((await b.state()).dice?.rolls, [null, { faces: [4, 4], at: pair.now }])
+  assert.equal((await c.state()).deadline, null)
+  advance(2 * TURN_MS)
+  b.send(roll)
+  const [last, seen] = await Promise.all([b.state(), c.state()])
+  assert.deepEqual(last.dice?.rolls[0], { faces: [6, 1], at: pair.now + 2 * TURN_MS })
+  assert.deepEqual(last.dice, seen.dice)
+  assert.equal(last.game, null)
+  advance(DICE_MS - 1)
+  c.send({ type: 'play', round: 1, ply: 0, action: { type: 'flip', at: 0 } })
+  await c.expectError()
+  advance(1)
   const result = await c.state()
-  assert.ok(result.game?.turn === 0 || result.game?.turn === 1)
+  assert.equal(result.game?.turn, 1)
+  assert.equal(result.now, last.now + DICE_MS)
   assert.deepEqual((await b.state()).game, result.game)
   assert.equal(result.deadline, result.now + TURN_MS)
 })
@@ -296,6 +446,8 @@ test('取消搜尋不會留下配對；離線的搜尋者接回後可與等待�
   const [a, b, c] = await Promise.all([connect(), connect(), connect()])
   a.send({ type: 'match', version: PROTOCOL })
   const cancelled = await a.state()
+  a.send(roll)
+  await a.expectError()
   a.send({ type: 'order', round: 0, preference: 'first' })
   await a.expectError()
   a.send({ type: 'chat', round: 0, text: '尚未配對' })
@@ -321,23 +473,27 @@ test('取消搜尋不會留下配對；離線的搜尋者接回後可與等待�
   assert.equal((await c.state()).round, 1)
 })
 
-test('選序須雙方鎖定，鎖定後不能反悔或提早走棋，斷線期間保留選擇且不倒數', limit, async t => {
-  const { pair, connect, advance } = await setup(t)
-  const { a, b, first } = await pair()
-  a.socket.send(JSON.stringify({ type: 'order', round: 1, preference: 'other' }))
+test('第二局選序須雙方鎖定，鎖定後不能反悔或提早走棋，斷線期間保留選擇且不倒數', limit, async t => {
+  const { duel, connect, advance } = await setup(t)
+  const { a, b, first } = await duel()
+  for (const [client, type] of [[a, 'resign'], [a, 'rematch'], [b, 'rematch']] as const) {
+    client.send({ type })
+    await Promise.all([a.state(), b.state()])
+  }
+  a.socket.send(JSON.stringify({ type: 'order', round: 2, preference: 'other' }))
   await a.expectError()
-  a.send({ type: 'order', round: 1, preference: 'second' })
+  a.send({ type: 'order', round: 2, preference: 'second' })
   await Promise.all([a.state(), b.state()])
-  a.send({ type: 'order', round: 1, preference: 'first' })
+  a.send({ type: 'order', round: 2, preference: 'first' })
   await a.expectError(/鎖定/)
-  a.send({ type: 'play', round: 1, ply: 0, action: { type: 'flip', at: 0 } })
+  a.send({ type: 'play', round: 2, ply: 0, action: { type: 'flip', at: 0 } })
   await a.expectError()
   advance(2 * TURN_MS)
   a.socket.close()
   const offline = await b.state()
   assert.equal(offline.players[0].reconnectUntil, offline.now + RECONNECT_MS)
   assert.equal(offline.opponentReady, true)
-  b.send({ type: 'order', round: 1, preference: 'first' })
+  b.send({ type: 'order', round: 2, preference: 'first' })
   const pending = await b.state()
   assert.equal(pending.deadline, null)
   assert.equal(pending.game, null)
@@ -351,7 +507,27 @@ test('選序須雙方鎖定，鎖定後不能反悔或提早走棋，斷線期�
   assert.deepEqual(started.game, (await b.state()).game)
 })
 
-test('選序中離房或斷線超過寬限時結束配對並通知對手，不結算勝負', limit, async t => {
+test('再戰同選後手時由伺服器抽籤，無須再次比骰或等候動畫', limit, async t => {
+  const { duel } = await setup(t)
+  const { a, b, first } = await duel()
+  for (const [client, type] of [[a, 'resign'], [a, 'rematch'], [b, 'rematch']] as const) {
+    client.send({ type })
+    await Promise.all([a.state(), b.state()])
+  }
+  const order = { type: 'order', round: 2, preference: 'second' } as const
+  a.send(order)
+  assert.equal((await a.state()).game, null)
+  assert.equal((await b.state()).opponentReady, true)
+  b.send(order)
+  const started = await a.state()
+  assert.equal(started.dice, null)
+  assert.equal(started.round, 2)
+  assert.ok(started.game?.turn === 0 || started.game?.turn === 1)
+  assert.equal(started.deadline, first.now + TURN_MS)
+  assert.deepEqual(started.game, (await b.state()).game)
+})
+
+test('比骰中離房或斷線超過寬限時結束配對並通知對手，不結算勝負', limit, async t => {
   const { pair, advance } = await setup(t)
   for (const voluntary of [true, false]) {
     const { a, b, first } = await pair()
@@ -371,7 +547,7 @@ test('選序中離房或斷線超過寬限時結束配對並通知對手，不�
   }
 })
 
-test('選序聊天只在本房增量送達，Unicode 上限、空訊息與每秒兩則限制由伺服器執行', limit, async t => {
+test('比骰聊天只在本房增量送達，Unicode 上限、空訊息與每秒兩則限制由伺服器執行', limit, async t => {
   const { pair, advance, connect } = await setup(t)
   const { a, b, first } = await pair()
   const other = await pair()
@@ -462,6 +638,8 @@ test('結算仍可聊天，再戰拒絕上局指令並清空歷史，對手離�
   b.send({ type: 'chat', round: 2, text: '重新開始' })
   assert.equal((await b.chat()).message.id, 1)
   assert.equal((await restored.chat()).round, 2)
+  restored.send({ type: 'leave' })
+  assert.equal((await b.read()).type, 'left')
   const finished = await duel()
   finished.a.send({ type: 'leave' })
   assert.equal((await finished.b.state()).players[0].left, true)

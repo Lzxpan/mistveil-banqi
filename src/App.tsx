@@ -3,12 +3,13 @@ import {
   BookOpen, Check, ChevronDown, CircleHelp, Clock3, Flag, Handshake, LogOut,
   RotateCcw, ScrollText, Settings as Gear, Swords, Undo2, Users, Volume2, VolumeX,
 } from 'lucide-react'
-import { isPiece, skillTargets, targets, type Action, type Seat, type Skill } from './game/rules.ts'
+import { createMatch, isPiece, skillTargets, targets, type Action, type Seat, type Skill } from './game/rules.ts'
 import { formatMove, levels, opposite, readValue, skillIds, spells, useComputer, useSaved, useStats } from './game/table.ts'
 import type { Difficulty } from './game/ai.ts'
 import { playSound, setAudio, unlockAudio } from './audio.ts'
 import { useRoom } from './useRoom.ts'
 import { Board, Jewel } from './ui/Board.tsx'
+import { DiceStage, DiceSummary } from './ui/Dice.tsx'
 import { Chat, ChatButton, Opening } from './ui/Online.tsx'
 import { defaults, HistoryPanel, Lobby, Modal, resultText, Rules, Settings, SpellIcon } from './ui/Panels.tsx'
 
@@ -18,6 +19,8 @@ const titles: Record<Panel, string> = {
   history: '對局棋譜', restart: '重新開局', resign: '認輸', leave: '離開房間', end: '對局結束', draw: '對手提和',
 }
 const levelInfo = { easy: '熟悉翻棋與棋術', normal: '兼顧吃子與奪印', hard: '預判攻防，步步爭印' }
+// Never show a suspended local game to the player during the online roll.
+const coveredBoard = createMatch(0, () => 0).game
 
 function Timer({ until, offset }: { until: number, offset: number }) {
   const read = () => Math.max(0, Math.ceil((until - (Date.now() + offset)) / 1000))
@@ -53,7 +56,9 @@ export default function App() {
   const [hint, setHint] = useState<Skill | null>(null)
   const online = !!room?.game
   const paired = !!room && room.round > 0
-  const choosing = paired && !online
+  const throwing = paired && !online && !!room?.dice
+  const choosing = paired && !online && !throwing
+  const inRoom = online || throwing
   const [chatVisible, showChat] = useState(false)
   const [readThrough, markRead] = useState(0)
   const newest = room?.chat?.at(-1)?.id ?? 0
@@ -65,15 +70,17 @@ export default function App() {
   }, [room?.code, room?.round])
   useEffect(() => { if (chatVisible) markRead(newest) }, [chatVisible, newest])
   const cpu = useComputer(!room && !panel && !connecting, level)
-  const seat = online ? room!.seat : 0
+  const seat = inRoom ? room!.seat : 0
   const rival = opposite(seat)
-  const game = room?.game ?? cpu.game
+  const game = paired ? room!.game ?? coveredBoard : cpu.game
+  const dice = paired ? room!.dice : cpu.dice
+  const opening = throwing || (!paired && cpu.opening)
   const { board, history, sides, scores, result } = game
-  const id = online ? room!.code + '/' + room!.round + '/' + seat : String(cpu.id)
+  const id = inRoom ? room!.code + '/' + room!.round + '/' + seat : String(cpu.id)
   const previous = useRef({ id, length: history.length })
-  const returningToSolo = !online && previous.current.id !== id
+  const returningToSolo = !inRoom && previous.current.id !== id
   const { stats, record } = useStats(game, seat, id, online)
-  const myTurn = !result && game.turn === seat && !reconnecting
+  const myTurn = !opening && !choosing && !result && game.turn === seat && !reconnecting
   const opponent = room?.players[rival]
   const me = room?.players[seat]
   const last = history.at(-1)
@@ -107,15 +114,20 @@ export default function App() {
     if (choosing) {
       setPanel('lobby')
       if (invitation) window.history.replaceState(null, '', location.pathname)
-    } else if (online) {
+    } else if (inRoom) {
       setPanel(null)
       if (invitation) window.history.replaceState(null, '', location.pathname)
-      if (!history.length) playSound('start')
+      if (online && !history.length) playSound('start')
     } else if (returningToSolo && panel !== 'lobby') {
       // A room may expire while a confirmation dialog is still open.
       setPanel(null)
     }
-  }, [online, id, choosing])
+  }, [online, id, choosing, inRoom])
+  const previousOpening = useRef(opening)
+  useEffect(() => {
+    if (previousOpening.current && !opening && !room && !history.length && cpu.dice) playSound('start')
+    previousOpening.current = opening
+  }, [opening, room, history.length, cpu.dice])
   useEffect(() => {
     if (room?.drawOffer === rival && online) { showChat(false); setPanel('draw') }
     else setPanel(p => p === 'draw' ? null : p)
@@ -199,11 +211,12 @@ export default function App() {
       else if (cell) notify('這一步無法吃子')
     } else if (cell) notify('請選擇己方明子或翻開暗子')
   }
-  const status = result ? conclusion : reconnecting ? '重新連線中' : skill ? spells[skill].title :
+  const status = result ? conclusion : reconnecting ? '重新連線中' : opening ? '擲骰定先手' : skill ? spells[skill].title :
     myTurn ? '你的回合' : online ? '對手回合' : '電腦思考中'
   function message() {
     if (result) return resultText(result, seat)
     if (reconnecting) return '正在恢復棋局…'
+    if (opening) return '各擲兩顆骰子，總點數高者先手'
     if (skill === 'double') return chosen == null ? '選擇第一枚暗子' : '再選一枚暗子，同時翻開'
     if (skill) return chosen == null ? '請選擇己方明子' : skill === 'swap' ? '選擇暗子與它換位' : '選擇斜向的落點'
     if (chosen != null) return options.length ? '選擇落點，或再點一次取消' : '無法直接移動，可施術或重新選子'
@@ -214,15 +227,16 @@ export default function App() {
   }
   function player(s: Seat) {
     const self = seat === s
-    const name = online ? room!.players[s]!.name : self ? '你' : '玄機子'
+    const name = inRoom ? room!.players[s]!.name : self ? '你' : '玄機子'
     const side = sides[s]
-    return <div className={'player' + (self ? ' self' : '') + (game.turn === s && !result ? ' active' : '')}>
+    return <div className={'player' + (self ? ' self' : '') + (game.turn === s && !result && !opening ? ' active' : '')}>
       <span className="portrait"><i/></span>
       <div className="identity">
         <div className="who">
           <strong title={name}>{name}</strong>
-          {!self && !online && <button className="level" aria-label={'電腦難度 ' + levels[level]} onClick={() => setPanel('difficulty')}>{levels[level]}<ChevronDown/></button>}
-          {side ? <span className={'camp ' + side}>{side === 'red' ? '紅方' : '黑方'}</span> : self && <span className="camp">{online ? '我方' : '先手'}</span>}
+          {!self && !inRoom && <button className="level" aria-label={'電腦難度 ' + levels[level]} onClick={() => setPanel('difficulty')}>{levels[level]}<ChevronDown/></button>}
+          {side ? <span className={'camp ' + side}>{side === 'red' ? '紅方' : '黑方'}</span>
+            : !opening && game.turn === s && <span className="camp">先手</span>}
         </div>
         <button className="scores" onClick={() => setPanel('rules')} aria-label={'靈印 ' + scores[s] + ' / 3，查看規則'}>靈印
           <span>{[0, 1, 2].map(i => <Jewel key={i} lit={i < scores[s]}/>)}</span>
@@ -233,12 +247,16 @@ export default function App() {
   function restart() {
     cancel()
     if (online) send({ type: 'rematch' })
-    else { cpu.restart(); setPanel(null); playSound('start') }
+    else { cpu.restart(); setPanel(null) }
   }
   function exitRoom() {
     if (online && !result) { setPanel('leave'); return }
     leave()
     setPanel(null)
+  }
+  function returnToLobby() {
+    leave()
+    setPanel('lobby')
   }
   function matchAgain() {
     leave()
@@ -262,7 +280,7 @@ export default function App() {
         : <Lobby net={net} invite={invitation}/>
       case 'rules': return <Rules/>
       case 'prefs': return <Settings prefs={prefs} update={setPrefs} stats={stats}/>
-      case 'history': return <HistoryPanel game={game} seat={seat}/>
+      case 'history': return <><DiceSummary dice={dice} seat={seat}/><HistoryPanel game={game} seat={seat}/></>
       case 'difficulty': return <>
         <p className="center">切換後從電腦的下一手生效。</p>
         {(Object.keys(levels) as Difficulty[]).map(l =>
@@ -294,8 +312,8 @@ export default function App() {
     <header>
       <h1><img src={import.meta.env.BASE_URL + 'art/title.webp'} alt="霧隱暗棋"/><span aria-hidden="true">弈</span></h1>
       <nav aria-label="對戰模式">
-        <button aria-pressed={!online && panel !== 'lobby'} onClick={online ? exitRoom : () => setPanel('difficulty')}><Swords/>電腦對戰</button>
-        <button aria-pressed={online || panel === 'lobby'} onClick={() => setPanel(online ? (result ? 'end' : 'leave') : 'lobby')}><Users/>線上對戰</button>
+        <button aria-pressed={!inRoom && panel !== 'lobby'} onClick={inRoom ? exitRoom : () => setPanel('difficulty')}><Swords/>電腦對戰</button>
+        <button aria-pressed={inRoom || panel === 'lobby'} onClick={throwing ? returnToLobby : () => setPanel(online ? (result ? 'end' : 'leave') : 'lobby')}><Users/>線上對戰</button>
       </nav>
       <div className="tools">
         <button onClick={() => setPanel('rules')} aria-label="玩法說明"><BookOpen/><span>玩法說明</span></button>
@@ -313,11 +331,18 @@ export default function App() {
             <div className="prompt">{message()}</div>
           </div>
           <div className="actions">
-            <button onClick={() => setPanel('history')}><ScrollText/>棋譜</button>
-            {online ? <button onClick={exitRoom}><LogOut/>離房</button> : <button onClick={() => setPanel('restart')}><RotateCcw/>重開</button>}
+            {!opening && <button onClick={() => setPanel('history')}><ScrollText/>棋譜</button>}
+            {throwing ? <button aria-label="離開並回大廳" onClick={returnToLobby}><LogOut/>離房</button>
+              : online ? <button onClick={exitRoom}><LogOut/>離房</button>
+              : !opening && <button onClick={() => setPanel('restart')}><RotateCcw/>重開</button>}
           </div>
         </div>
-        <Board game={game} chosen={chosen} options={prefs.hints || skill ? options : []} sources={sources} onCell={myTurn ? clickCell : undefined}/>
+        <Board game={game} chosen={chosen} options={prefs.hints || skill ? options : []} sources={sources} onCell={myTurn ? clickCell : undefined}>
+          {opening && dice && <DiceStage key={id} dice={dice} seat={seat} online={throwing}
+            motion={prefs.motion} offset={throwing ? clockOffset : 0}
+            blocked={throwing && (reconnecting || !opponent?.online)}
+            roll={attempt => throwing ? send({ type: 'roll', round: room!.round, attempt }) : cpu.roll()}/>}
+        </Board>
         <div className="bottom row">
           {player(seat)}
           <div className="spells">{skillIds.map(s => {
@@ -327,20 +352,21 @@ export default function App() {
               <SpellIcon skill={s}/><span><b>{spells[s].title}</b><small>{used ? '已施展' : skill === s ? '點擊取消' : spells[s].sub}</small></span>
             </button>
           })}</div>
-          {result ? <div className="actions"><button className="again" onClick={() => setPanel('end')}><Swords/>{online && opponent?.rematch ? '再戰邀請' : '對局結果'}</button></div> :
+          {opening ? <div className="actions">{throwing && chatButton}</div> :
+            result ? <div className="actions"><button className="again" onClick={() => setPanel('end')}><Swords/>{online && opponent?.rematch ? '再戰邀請' : '對局結果'}</button></div> :
             <div className="actions">
               {online ? <button disabled={room!.drawOffer != null} onClick={() => send({ type: 'draw' })}><Handshake/>{room!.drawOffer === seat ? '已提和' : '提和'}</button> :
-                <button disabled={!history.length} onClick={() => { cpu.undo(); cancel(); playSound('select') }}><Undo2/>悔棋</button>}
+                <button disabled={!history.some(move => move.seat === 0)} onClick={() => { cpu.undo(); cancel(); playSound('select') }}><Undo2/>悔棋</button>}
               <button onClick={() => setPanel('resign')}><Flag/>認輸</button>
             </div>}
         </div>
       </section>
-      {online && <div className="network">
+      {inRoom && <div className="network">
         <span>{room!.mode === 'private' ? '房號 ' + room!.code : '快速配對'} · 第 {room!.round} 局</span>
         {room!.deadline && <Timer until={room!.deadline} offset={clockOffset}/>}
         {opponent?.reconnectUntil ? <span>對手斷線 <Timer until={opponent.reconnectUntil} offset={clockOffset}/></span> :
-          <span>對手棋術 {3 - game.used[rival].length} / 3</span>}
-        {!panel && chatButton}
+          <span>{throwing ? '擲骰期間不計時' : '對手棋術 ' + (3 - game.used[rival].length) + ' / 3'}</span>}
+        {!panel && !throwing && chatButton}
       </div>}
       <button className="goal" onClick={() => setPanel('rules')}><Jewel lit/><span>走入亮格奪印，集滿 <b>3 枚靈印</b> 或吃光敵棋即勝</span><CircleHelp/></button>
     </main>

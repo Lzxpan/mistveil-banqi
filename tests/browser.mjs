@@ -5,6 +5,7 @@ import { spawn } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { once } from 'node:events'
 import { chooseAction } from '../src/game/ai.ts'
+import { DICE_MS } from '../src/protocol.ts'
 
 const port = process.env.TEST_PORT || 3328
 const root = 'http://127.0.0.1:' + port
@@ -13,6 +14,7 @@ const executablePath = process.env.CHROMIUM_PATH || ['/usr/bin/chromium', '/usr/
 let browser
 const errors = []
 const latest = new WeakMap()
+const sockets = new WeakMap()
 const button = (p, name) => p.getByRole('button', { name, exact: true })
 const modal = p => p.locator('dialog[open]')
 const dialog = (p, name) => p.getByRole('dialog', {name, exact:true}).waitFor()
@@ -20,61 +22,182 @@ const click = (p, name) => button(p, name).click()
 const square = (p, at) => p.locator('main [data-at="' + at + '"]')
 const waitTurn = p => p.locator('main .turn').filter({hasText:'你的回合'}).waitFor()
 const cells = p => p.locator('main .open')
-const snap = async (p, name) => {
+const snap = async (p, name, delay = 600) => {
   if (!process.env.SHOTS) return
-  await p.waitForTimeout(600)
+  if (delay) await p.waitForTimeout(delay)
   await p.screenshot({path:process.env.SHOTS + '/' + name + '.png',fullPage:true})
 }
 async function newPage(width, height, path = '/') {
   const page = await browser.newPage({ viewport:{width,height},locale:'zh-TW' })
   page.setDefaultTimeout(5500)
-  page.on('websocket',socket => socket.on('framereceived',({payload})=>{
-    const msg = JSON.parse(payload.toString())
-    if (msg.type === 'state') latest.set(page, msg)
-  }))
+  page.on('websocket',socket => {
+    sockets.set(page, socket)
+    socket.on('framereceived',({payload})=>{
+      const msg = JSON.parse(payload.toString())
+      if (msg.type === 'state') latest.set(page, msg)
+    })
+  })
   page.on('pageerror',e => errors.push(e.message))
   page.on('console',m => { if (m.type()==='error') errors.push(m.text()) })
   await page.goto(root + path)
-  await square(page,0).waitFor()
+  await square(page,0).waitFor({state:'attached'})
   await page.evaluate(()=>document.fonts.ready)
   return page
 }
 const state = p => p.locator('main .square').evaluateAll(buttons=>buttons.map(btn=>btn.ariaLabel))
-async function chooseOrder(a, b, firstChoice, secondChoice, round) {
-  const choice = pref => pref === 'first' ? '我要先手' : '我要後手'
+const stage = p => p.getByRole('region',{name:'擲骰決定先手'})
+const freshDice = { attempt:1, rolls:[null,null] }
+const soloDice = p => p.evaluate(() => JSON.parse(localStorage.getItem('mist-game-v1')).dice)
+const rollLabel = attempt => attempt === 1 ? '開始擲骰' : '重新擲骰'
+
+// Check the rendered totals independently from the game code that chooses who starts.
+async function checkRolls(pages, dice) {
+  const totals = dice.rolls.map(({faces,at}) => {
+    assert.equal(faces.length,2)
+    assert.ok(faces.every(n=>Number.isInteger(n) && n >= 1 && n <= 6))
+    assert.ok(at > 0)
+    return faces[0] + faces[1]
+  })
+  await Promise.all(pages.flatMap(p => totals.map((sum,seat) => {
+    const side = stage(p).locator(`.dice-side[data-seat="${seat}"][data-total="${sum}"]`)
+    return side.filter({hasText:dice.rolls[seat].faces.join(' ＋ ') + ' ＝ ' + sum}).waitFor()
+  })))
+  if (totals[0] !== totals[1]) return totals[0] > totals[1] ? 0 : 1
+  await Promise.all(pages.map(p=>button(p,'重新擲骰').waitFor()))
+  console.log('✔ 雙方同點，保留結果直到手動重擲',totals)
+  return null
+}
+
+async function startSolo(p) {
+  await stage(p).waitFor()
+  assert.deepEqual(await soloDice(p),freshDice)
+  assert.equal(await cells(p).count(),0)
+  for (let attempt = 1; ; attempt++) {
+    await click(p,rollLabel(attempt))
+    await p.waitForFunction(n => {
+      const {dice} = JSON.parse(localStorage.getItem('mist-game-v1'))
+      return dice.attempt === n && dice.rolls.every(Boolean)
+    },attempt)
+    const dice = await soloDice(p)
+    const first = await checkRolls([p],dice)
+    if (first == null) {
+      assert.deepEqual(await soloDice(p),dice)
+      continue
+    }
+    await stage(p).waitFor({state:'hidden'})
+    await waitTurn(p)
+    assert.deepEqual(await soloDice(p),dice)
+    // When the computer wins the roll, it must flip once before our first turn.
+    assert.equal(await cells(p).count(), first === 0 ? 0 : 1)
+    return first
+  }
+}
+
+async function rollOnline(player, opponent, attempt) {
+  const seat = latest.get(player).seat
+  const observed = [player,opponent].map(p=>sockets.get(p).waitForEvent('framereceived',({payload})=>{
+    const msg = JSON.parse(payload.toString())
+    return msg.type === 'state' && msg.dice?.attempt === attempt && msg.dice.rolls[seat] != null
+  }))
+  await Promise.all([...observed,click(player,rollLabel(attempt))])
+  const {dice} = latest.get(player)
+  assert.deepEqual(latest.get(opponent).dice,dice)
+  for (const p of [player,opponent]) {
+    assert.equal(latest.get(p).game,null)
+    assert.equal(latest.get(p).deadline,null)
+  }
+  return dice
+}
+
+async function startOnline(a,b,checkReload = false) {
+  const pages = [a,b]
+  for (const p of pages) {
+    await p.locator('.network').waitFor()
+    await stage(p).waitFor()
+    assert.equal(latest.get(p).round,1)
+    assert.deepEqual(latest.get(p).dice,freshDice)
+    assert.ok(await square(p,0).isDisabled())
+    assert.equal(await cells(p).count(),0)
+    assert.equal(await stage(p).locator('.dice-side').first().getAttribute('data-seat'),String(latest.get(p).seat))
+  }
+  for (let attempt = 1; ; attempt++) {
+    const one = await rollOnline(a,b,attempt)
+    assert.equal(one.rolls[latest.get(b).seat],null)
+    if (checkReload && attempt === 1) {
+      // Let one full animation elapse. The opponent must still roll manually.
+      const until = Date.now() + DICE_MS + 100
+      await a.reload()
+      await a.locator('.network').waitFor()
+      await stage(a).waitFor()
+      await a.waitForTimeout(Math.max(0,until - Date.now()))
+      await stage(a).getByText('等待對手擲骰…').waitFor()
+      await button(b,'開始擲骰').waitFor()
+      await snap(b,'dice-wait-mobile')
+      for (const p of pages) {
+        assert.deepEqual(latest.get(p).dice,one)
+        assert.equal(latest.get(p).game,null)
+        assert.equal(latest.get(p).deadline,null)
+      }
+    }
+    const dice = await rollOnline(b,a,attempt)
+    assert.deepEqual(dice.rolls[latest.get(a).seat],one.rolls[latest.get(a).seat])
+    const first = await checkRolls(pages,dice)
+    if (checkReload) await snap(a,first == null ? 'dice-tie' : 'dice-result',0)
+    if (first == null) {
+      for (const p of pages) assert.deepEqual(latest.get(p).dice,dice)
+      continue
+    }
+    for (const p of pages) {
+      await stage(p).waitFor({state:'hidden'})
+      const room = latest.get(p)
+      assert.deepEqual(room.dice,dice)
+      assert.ok(room.now >= Math.max(...dice.rolls.map(r=>r.at)) + DICE_MS)
+    }
+    await checkOpening(a,b,first)
+    return latest.get(a).seat === first ? [a,b] : [b,a]
+  }
+}
+
+async function rematchOrder(a, b) {
   await Promise.all([a,b].map(p=>dialog(p,'決定先手')))
-  await click(a, choice(firstChoice))
+  for (const p of [a,b]) assert.equal(await p.locator('.dice-stage').count(),0)
+  await snap(a,'order')
+  await snap(b,'order-mobile')
+  await click(a,'我要後手')
   await click(a,'確認選序')
   await button(a,'已確認選序').waitFor()
   await b.getByText('對手已確認，輪到你選擇').waitFor()
   // One locked preference must not start the game or the turn clock.
   for (const page of [a,b]) {
     const room = latest.get(page)
-    assert.equal(room.round, round)
+    assert.equal(room.round, 2)
+    assert.equal(room.dice, null)
     assert.equal(room.game, null)
     assert.equal(room.deadline, null)
   }
-  assert.equal(latest.get(a).preference, firstChoice)
+  assert.equal(latest.get(a).preference,'second')
   assert.equal(latest.get(b).preference, null)
   assert.equal(latest.get(b).opponentReady, true)
-  assert.ok(await button(a,choice(firstChoice)).isDisabled())
-  await click(b, choice(secondChoice))
+  assert.ok(await button(a,'我要後手').isDisabled())
+  await click(b,'我要先手')
   await click(b,'確認選序')
+  await checkOpening(a,b,latest.get(b).seat)
+  assert.equal(latest.get(b).preference,'first')
+}
+
+async function checkOpening(a,b,first) {
   await Promise.all([a,b].map(async page => {
     await modal(page).waitFor({state:'hidden'})
     await page.locator('.network').waitFor()
   }))
   const host = latest.get(a)
   const guest = latest.get(b)
-  assert.equal(guest.preference, secondChoice)
   assert.notEqual(host.seat, guest.seat)
   assert.deepEqual(host.game, guest.game)
   assert.equal(host.game.history.length, 0)
   assert.equal(host.deadline, guest.deadline)
   assert.ok(host.deadline > host.now)
-  if (firstChoice !== secondChoice) {
-    assert.equal(host.game.turn, firstChoice === 'first' ? host.seat : guest.seat)
-  }
+  assert.equal(host.game.turn, first)
   for (const page of [a,b]) {
     const mine = latest.get(page).seat === host.game.turn
     assert.equal(await page.locator('main .turn').innerText(), mine ? '你的回合' : '對手回合')
@@ -101,6 +224,8 @@ try {
   browser = await chromium.launch({executablePath})
   const a = await newPage(1366, 768)
   assert.equal(await a.locator('main .square').count(),32)
+  await stage(a).waitFor()
+  await snap(a,'dice-solo')
   await click(a,'玩法說明')
   await snap(a,'rules')
   for (const tab of ['暗棋規則','對局方式','奪印與棋術']) await click(a,tab)
@@ -111,14 +236,19 @@ try {
   await click(a,'對局設定')
   await a.getByRole('switch',{name:'古琴配樂'}).click()
   await click(a,'關閉')
-  await square(a,7).focus()
+  const soloFirst = await startSolo(a)
+  const edge = await square(a,7).locator('.face').count() ? 15 : 7
+  await square(a,edge).focus()
   await a.keyboard.press('ArrowRight')
-  assert.equal(await a.locator(':focus').getAttribute('data-at'),'7')
+  assert.equal(await a.locator(':focus').getAttribute('data-at'),String(edge))
   await a.keyboard.press('Enter')
   await waitTurn(a)
-  assert.equal(await a.locator(':focus').getAttribute('data-at'),'7')
+  assert.equal(await a.locator(':focus').getAttribute('data-at'),String(edge))
   const initial = await cells(a).count()
-  assert.ok(initial >= 2)
+  const moves = await a.evaluate(()=>JSON.parse(localStorage.getItem('mist-game-v1')).match.game.history)
+  assert.equal(moves[0].seat,soloFirst)
+  assert.deepEqual(moves.at(-2).action,{type:'flip',at:edge})
+  assert.equal(moves.at(-1).seat,1)
   await snap(a,'ai')
   await a.locator('.spell.double').click()
   await a.locator('main .source').first().click()
@@ -127,10 +257,13 @@ try {
   assert.ok(await a.locator('.spell.double').isDisabled())
   await snap(a,'double')
   const before = await state(a)
+  const savedRolls = await soloDice(a)
   await a.reload()
   await cells(a).first().waitFor()
   assert.deepEqual(await state(a),before)
+  assert.deepEqual(await soloDice(a),savedRolls)
   await click(a,'棋譜')
+  await a.locator('dialog .dice-summary').getByText(soloFirst === 0 ? '我方先手' : '對手先手').waitFor()
   await click(a,'回到開局')
   assert.equal(await a.locator('dialog .open').count(),0)
   await click(a,'下一步')
@@ -145,8 +278,11 @@ try {
   await click(a,'確認認輸')
   await dialog(a,'惜敗')
   await click(a,'再戰一局')
-  assert.equal(await cells(a).count(),0)
-  console.log('✔ 電腦回應、棋術、讀檔、回放、悔棋、結算與再戰')
+  await startSolo(a)
+  await click(a,'重開')
+  await click(a,'確認重新開局')
+  await startSolo(a)
+  console.log('✔ 單機擲骰、電腦回應、棋術、讀檔、回放、悔棋、結算、再戰與重開')
   await click(a,'線上對戰')
   await snap(a,'lobby')
   await click(a,'建立好友房')
@@ -154,37 +290,36 @@ try {
   assert.match(code,/^[A-Z0-9]{6}$/)
   const b = await newPage(390,844,'/?room=' + code)
   await click(b,'加入房間')
-  const greeting = '我想選 <b>先手</b>，可以嗎？'
-  const answer = '好，我選後手。'
-  await Promise.all([a,b].map(p=>dialog(p,'決定先手')))
-  await snap(a,'order')
-  await snap(b,'order-mobile')
+  const greeting = '比比看誰能擲到 <b>12 點</b>！'
+  const answer = '好，祝你好運！'
+  await Promise.all([a,b].map(p=>stage(p).waitFor()))
+  await snap(a,'dice')
+  await snap(b,'dice-mobile')
   await Promise.all([a,b].map(openChat))
   await sendChat(a,greeting)
   await readMessage(b,greeting)
   await sendChat(b,answer)
   await readMessage(a,answer)
-  await Promise.all([a,b].map(p=>closeChat(p,'決定先手')))
-  await chooseOrder(a,b,'first','second',1)
-  await waitTurn(a)
-  await square(a,0).click()
-  await waitTurn(b)
-  await b.locator('.spell.double').click()
-  await square(b,3).click()
-  await square(b,10).click()
-  await waitTurn(a)
-  await a.locator('.spell.swap').click()
-  await square(a,0).click()
-  await square(a,9).click()
-  await waitTurn(b)
+  await Promise.all([a,b].map(p=>closeChat(p)))
+  const [first, second] = await startOnline(a,b,true)
+  await square(first,0).click()
+  await waitTurn(second)
+  await second.locator('.spell.double').click()
+  await square(second,3).click()
+  await square(second,10).click()
+  await waitTurn(first)
+  await first.locator('.spell.swap').click()
+  await square(first,0).click()
+  await square(first,9).click()
+  await waitTurn(second)
   assert.deepEqual(await state(a),await state(b))
-  assert.equal(await a.locator('.self .jewel.lit').count(),1)
-  assert.equal(await b.locator('.top .jewel.lit').count(),1)
+  assert.equal(await first.locator('.self .jewel.lit').count(),1)
+  assert.equal(await second.locator('.top .jewel.lit').count(),1)
   await snap(a,'online')
   await snap(b,'online-mobile')
   const { game: position, deadline } = latest.get(a)
   const board = await state(a)
-  const inGame = '移形拿到第一枚印了。'
+  const inGame = '第一枚靈印出現了。'
   await openChat(a)
   await readMessage(a,answer)
   await sendChat(a,inGame)
@@ -202,7 +337,7 @@ try {
   await openChat(b)
   for (const text of [greeting, answer, inGame]) await readMessage(b,text)
   await closeChat(b)
-  await waitTurn(b)
+  await waitTurn(second)
   for (const p of [a,b]) {
     assert.deepEqual(await state(p),board)
     assert.deepEqual(latest.get(p).game,position)
@@ -226,8 +361,8 @@ try {
     for (const text of [greeting,answer,inGame,afterGame]) assert.ok(!log.includes(text))
     await closeChat(p,'決定先手')
   }
-  console.log('✔ 選序、對局與賽後聊天，純文字、重連保留、換局清空與盤面計時不變')
-  await chooseOrder(a,b,'second','first',2)
+  console.log('✔ 擲骰、對局與賽後聊天，純文字、重連保留、換局清空與盤面計時不變')
+  await rematchOrder(a,b)
   await waitTurn(b)
   await square(b,31).click()
   await waitTurn(a)
@@ -238,7 +373,7 @@ try {
   assert.match(await b.locator('dialog .stats').last().innerText(), /1 敗/)
   await click(b,'關閉')
   await click(a,'離開房間')
-  console.log('✔ 雙瀏覽器好友房、連結加入、雙照、移形、奪印、重整、提和、再戰與離房')
+  console.log('✔ 連結加入好友房、單方擲骰後重整、雙照、移形、奪印、提和、再戰選序與離房')
   await click(a,'線上對戰')
   await click(a,'快速配對')
   await a.getByRole('heading',{name:/搜尋對手中/}).waitFor()
@@ -249,9 +384,9 @@ try {
   await click(a,'快速配對')
   await click(b,'線上對戰')
   await click(b,'快速配對')
-  await chooseOrder(a,b,'first','first',1)
+  await startOnline(b,a)
   assert.equal(latest.get(a).mode,'match')
-  console.log('✔ 取消快速配對、重新配對與雙方同選先手後的回合同步')
+  console.log('✔ 取消快速配對、重新配對與雙方擲骰後的回合同步')
   // Drive both players solely through the visible controls, using public game
   // messages as the input to the two move selectors.
   const players = latest.get(a).seat === 0 ? [a, b] : [b, a]

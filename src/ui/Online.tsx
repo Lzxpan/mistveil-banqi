@@ -85,7 +85,7 @@ export function Chat({ net, timer }: { net: Connected, timer: ReactNode }) {
   return <div className="chat">
     <div className="chat-meta">
       <strong>{opponent.name}</strong>
-      <span>{!room.game ? '選序中' : room.game.result ? '本局結束' : room.game.turn === room.seat ? '你的回合' : '對手回合'} {timer}</span>
+      <span>{!room.game ? (room.dice ? '擲骰中' : '選序中') : room.game.result ? '本局結束' : room.game.turn === room.seat ? '你的回合' : '對手回合'} {timer}</span>
     </div>
     <ol ref={log} role="log" aria-label="本局聊天紀錄" aria-live="polite"
       onScroll={e => { const el = e.currentTarget; follow.current = el.scrollHeight - el.scrollTop - el.clientHeight < 36 }}>
