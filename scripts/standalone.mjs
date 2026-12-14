@@ -1,0 +1,34 @@
+// Create a self-contained file for a desktop with no server or network.
+// The authoritative multiplayer server remains part of the full package.
+import { readFileSync, writeFileSync } from 'node:fs'
+import { extname } from 'node:path'
+const text = name => readFileSync(name, 'utf8')
+const mime = { '.js':'text/javascript', '.svg':'image/svg+xml', '.webp':'image/webp', '.woff':'font/woff' }
+function embed(path) {
+  return 'data:' + mime[extname(path)] + ';base64,' + readFileSync('dist' + path).toString('base64')
+}
+
+let html = text('dist/index.html')
+const js = html.match(/<script type="module"[^>]*src="([^"]+)"><\/script>/)
+const css = html.match(/<link rel="stylesheet"[^>]*href="([^"]+)">/)
+if (!js || !css) throw new Error('Build the web game before creating the standalone file.')
+
+const variables = new Map()
+const styles = text('dist' + css[1]).replace(/url\((\/art\/[^)]+)\)/g, (_, file) => {
+  if (!variables.has(file)) variables.set(file, '--texture-' + variables.size)
+  return 'var(' + variables.get(file) + ')'
+}).replace(/\/fonts\/kai\.woff/g, embed)
+const images = Array.from(variables, ([file, name]) => name + ':url(' + embed(file) + ');').join('')
+const script = text('dist' + js[1])
+  .replace(/\/assets\/worker-[\w-]+\.js/g, embed)
+  .replace(/\/art\/title\.webp/g, embed)
+  .replaceAll('</script', '<\\/script')
+if (!script.includes('data:text/javascript;base64,')) throw new Error('AI worker not found')
+
+const notices = text('dist/THIRD_PARTY.txt') + '\n' + text('dist/fonts/wenkai-LICENSE.txt')
+html = html.replace(/<link rel="preload"[^>]+>/g, '')
+  .replace('/mark.svg', embed)
+  .replace(js[0], () => '<script type="module">' + script + '</script>')
+  .replace(css[0], () => '<style>:root{' + images + '}' + styles + '</style>')
+  .replace('</body>', () => '<script type="text/plain" id="licenses">' + notices + '</script></body>')
+writeFileSync('MistBanqi.html', html)
