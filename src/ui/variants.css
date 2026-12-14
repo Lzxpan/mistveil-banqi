@@ -91,7 +91,26 @@
   .variant-bar .variant-picker button { width:100%; padding:5px 2px; font-size:13px; letter-spacing:0; min-height:40px }
   .classic-strip b, .variant-bar b { font-size:15px; letter-spacing:.08em }
   .material { font-size:11px }
-  .app main:has(.threat-list) { padding-bottom:125px }
-  .threat-list { position:absolute; top:calc(100% + 50px); width:calc(100vw - 16px); left:50%; transform:translateX(-50%); gap:4px 12px }
-  .threat-lines { max-height:76px }
+  /* The space below the landscape board is outside the initial viewport.
+     Put the list above the turn indicator, keeping the board and rails aligned. */
+  .app main:has(.threat-list) { padding-top:126px }
+  .app main .table:has(.threat-list) { max-width:max(333px, calc((100svh - 188px) * 1.87)) }
+  .threat-list {
+    position:absolute; bottom:calc(100% + 44px); margin:0; padding:5px 7px; width:calc(100vw - 16px);
+    left:50%; transform:translateX(-50%); gap:3px 12px;
+  }
+  .threat-lines { max-height:44px; flex-wrap:nowrap; justify-content:safe center; overflow-x:auto }
+  .threat-lines button { flex:none }
+}
+@media(max-height:395px) and (min-aspect-ratio:3/2) {
+  .table:has(.threat-list) .top .player ~ .actions { top:67px; padding-top:0 }
+  .table:has(.threat-list) .top .actions button { height:29px; min-height:29px }
+  .table:has(.threat-list) .top .actions .lucide { display:none }
+}
+@media(max-height:355px) and (min-aspect-ratio:3/2) {
+  .app main:has(.threat-list) { padding-top:90px }
+  .threat-list { padding:3px 7px; bottom:calc(100% + 36px); flex-wrap:nowrap }
+  .threat-list strong { white-space:nowrap }
+  .threat-list small { display:none }
+  .threat-lines { flex-basis:auto; min-width:0 }
 }

@@ -240,6 +240,24 @@ async function sealHints(page) {
       await previewThreat(page,'對手紅俥 E2 → E3，吃子可奪印',12,20)
       await previewThreat(page,'對手紅帥 D2 → E3，踏風可奪印',11,20)
       await snapshot(page,'threat-diagonal')
+      await warning.click()
+      await page.setViewportSize({width:844,height:390})
+      await warning.click()
+      const line = button(board,'對手紅帥 D2 → E3，踏風可奪印')
+      // Playwright normally scrolls before a click. Verify discoverability first.
+      assert.ok(await line.evaluate(el=>{
+        const rect = el.getBoundingClientRect()
+        return rect.top >= 0 && rect.bottom <= innerHeight
+      }),'橫向展開後應直接看得到威脅清單')
+      await previewThreat(page,'對手紅帥 D2 → E3，踏風可奪印',11,20)
+      for (const [width,height] of [[844,390],[720,360],[568,320]]) {
+        await snapshot(page,'threat-landscape-' + width,{width,height},false)
+        const wood = await board.locator('.wood').boundingBox()
+        const actions = await board.locator('.top .actions').boundingBox()
+        const player = await board.locator('.player.self').boundingBox()
+        assert.ok(wood.y + wood.height <= height,'橫向棋盤完整可見')
+        assert.ok(actions.y + actions.height <= player.y,'棋譜按鈕不應遮住玩家名牌')
+      }
       await snapshot(page,'threat-small',{width:320,height:640})
     }
     await warning.click()
