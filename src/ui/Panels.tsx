@@ -6,6 +6,9 @@ import type { Stats } from '../game/storage.ts'
 import type { DiceState } from '../protocol.ts'
 import { DiceSummary } from './Dice.tsx'
 import { type useRoom } from '../useRoom.ts'
+import type { Frequency } from '../game/conversation.ts'
+import { hasVoice } from './Master.tsx'
+import type { Quality } from './JadeLayer.tsx'
 import { Board, Jewel } from './Board.tsx'
 import { tracks, type Track } from '../audio.ts'
 import { VariantPicker, variants } from './Variants.tsx'
@@ -113,18 +116,19 @@ export function Rules({ variant }: { variant: Variant }) {
 
 export const defaults = {
   sound: true, music: true, hints: true, motion: !window.matchMedia('(prefers-reduced-motion: reduce)').matches,
-  track: 'guqin' as Track, sfxLevel: 80, musicLevel: 50,
+  quality: 'auto' as Quality, dialogue: true, frequency: 'normal' as Frequency, voice: hasVoice, voiceLevel: 70,
+  track: 'bamboo' as Track, sfxLevel: 80, musicLevel: 50,
 }
 export function Settings({ prefs, update, stats, classicStats, variant }: {
   prefs: typeof defaults, update: (s: typeof defaults) => void, stats: Stats, classicStats: Stats, variant: Variant,
 }) {
   const [group, setGroup] = useState(variant)
-  const labels = { sound: '對局音效', music: '背景配樂', hints: '標示可走位置', motion: '動態效果' }
+  const labels = { sound: '對局音效', music: '背景配樂', hints: '標示可走位置', motion: '動態效果', dialogue: '玄機子對話', voice: '玄機子語音' }
   const toggle = (key: keyof typeof labels) =>
     <button className="option" role="switch" aria-checked={prefs[key]} onClick={() => update({ ...prefs, [key]: !prefs[key] })}>
       {labels[key]} <span className="switch"/>
     </button>
-  const volume = (key: 'sfxLevel' | 'musicLevel', title: string) =>
+  const volume = (key: 'sfxLevel' | 'musicLevel' | 'voiceLevel', title: string) =>
     <label className="volume">{title}
       <input type="range" aria-label={title} min="0" max="100" value={prefs[key]}
         onChange={e => update({ ...prefs, [key]: Number(e.target.value) })}/>
@@ -144,8 +148,25 @@ export function Settings({ prefs, update, stats, classicStats, variant }: {
       <p className="ensemble">古琴、古箏、琵琶、揚琴、洞簫、笛子、二胡、笙、堂鼓與木魚合奏</p>
       {toggle('hints')}
       {toggle('motion')}
+      <label>棋子畫質
+        <select aria-label="棋子畫質" value={prefs.quality} onChange={e => update({ ...prefs, quality: e.target.value as Quality })}>
+          <option value="auto">自動</option><option value="high">高畫質 3D</option>
+          <option value="standard">標準 3D</option><option value="low">省電</option>
+        </select>
+      </label>
+      <p className="ensemble">裝置無法顯示 3D 時，自動使用省電棋子。</p>
     </div>
     <div>
+      {toggle('dialogue')}
+      {prefs.dialogue && <>
+        <label>主動發言
+          <select aria-label="主動發言" value={prefs.frequency} onChange={e => update({ ...prefs, frequency: e.target.value as Frequency })}>
+            <option value="quiet">安靜</option><option value="normal">一般</option><option value="chatty">健談</option>
+          </select>
+        </label>
+        <p className="ensemble">電腦對戰時，點玄機子的頭像或名字就能接話。</p>
+        {hasVoice && <>{toggle('voice')}{volume('voiceLevel', '語音音量')}</>}
+      </>}
       <h3>本機戰績</h3>
       <VariantPicker value={group} change={setGroup} label="戰績玩法"/>
       {(['easy', 'normal', 'hard', 'legacy', 'online'] as const).map(k => {

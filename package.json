@@ -1,7 +1,7 @@
 {
   "name": "mist-banqi",
   "private": true,
-  "version": "1.4.0",
+  "version": "1.5.0",
   "type": "module",
   "engines": {
     "node": ">=22.18"
@@ -16,7 +16,10 @@
     "test:progress": "node tests/progress.mjs",
     "test:variants": "node tests/variants.mjs",
     "test:mobile": "node tests/mobile.mjs",
+    "test:dialogue": "node tests/dialogue.mjs",
+    "test:jade": "node tests/jade.mjs",
     "test:audio": "node tests/audio.mjs",
+    "benchmark:strength": "node scripts/strength.mjs",
     "benchmark": "node scripts/benchmark.mjs",
     "standalone": "npm run build && node scripts/standalone.mjs"
   },
@@ -24,12 +27,14 @@
     "lucide-react": "^1.91.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
+    "three": "^0.185.0",
     "ws": "^8.23.2"
   },
   "devDependencies": {
     "@types/node": "^24.19.5",
     "@types/react": "^19.3.3",
     "@types/react-dom": "^19.3.0",
+    "@types/three": "^0.185.0",
     "@types/ws": "^8.18.2",
     "playwright-core": "^1.66.0",
     "tsx": "^4.23.16",

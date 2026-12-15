@@ -1,0 +1,36 @@
+{
+  "config": {
+    "pairs": 100,
+    "series": "v15-b",
+    "hard": 1000,
+    "normal": 152
+  },
+  "baseline": "dec271ad58c0c33a1f7d175b383b9ab76e400cee",
+  "engine": {
+    "ai.ts": "865aea9d1f1c690784b434a400ab2b61e53089f1165b191463dd104765d567ca",
+    "hard.ts": "2b15ecc8b0e9e59950b232749b0016bd87b497abceafcda5c4592a72c52ad79b",
+    "rules.ts": "603a85df580953c4a40337b7ee3255b588c905f87c0ab0c2433ebb068a2267db"
+  },
+  "probes": {
+    "counter": {
+      "total": 217,
+      "old": 177,
+      "hard": 180
+    },
+    "win": {
+      "total": 274,
+      "old": 274,
+      "hard": 274
+    },
+    "block": {
+      "total": 82,
+      "old": 82,
+      "hard": 82
+    }
+  },
+  "workers": 3,
+  "node": "v24.22.3",
+  "cpu": "AMD EPYC 9V45 96-Core Processor",
+  "elapsedSeconds": 244,
+  "sha256": "01e111221979d76309e345cee90c9d281196df65e2afef8251918a93786bb411"
+}

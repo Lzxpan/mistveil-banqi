@@ -1,44 +1,31 @@
-/* An 82% counter spans 10.25% of the eight-column play area. Inset the
-   artwork just enough to clip the transparent margin of each polished disc. */
-.token.back, .token.face, .stone.flipping::before {
-  font: 6.65cqw/1 var(--brush);
+/* The low-power board, mini replay and rules use the same profile,
+   lighting and inlays baked by scripts/prerender-jade.mjs. */
+.token.back, .token.face, .stone.flipping::before, .ranks span {
+  font: 6.18cqw/1 var(--brush);
+  background-position:center;
+  background-size:100%;
+  background-repeat:no-repeat;
+  box-shadow: .03em .103em .124em #1b0e04a6;
 }
 .token.back, .stone.flipping::before {
-  background: #06774f url('/art/jade.webp') center / 104% no-repeat;
-  filter: none;
-  box-shadow:
-    inset 0 .016em .018em #ffffffad, inset -.012em -.025em .025em #00523699,
-    0 .035em .01em #188559, 0 .065em .01em #57c89b, 0 .09em .012em #13694e,
-    0 .116em .016em #003b32, .032em .15em .105em #1e100a9e;
+  background-image:url('/art/jade-render-back.webp');
+  background-color:#06774f;
 }
 .token.face, .ranks span {
-  background: #daffeb url('/art/jade-face.webp') center / 104% no-repeat;
-  text-shadow: 0 .018em .009em #fffe;
-  -webkit-text-stroke: .019em;
-  box-shadow:
-    inset 0 .016em .018em #fffd, inset -.012em -.025em .025em #1e8a5b7d,
-    0 .035em .01em #b0edcf, 0 .065em .01em #66c198, 0 .095em .012em #378366,
-    0 .116em .016em #1f4b3f, .032em .15em .105em #1e100a9e;
+  padding-bottom:.082em;
+  text-shadow:0 .022em .01em #fff;
+  -webkit-text-stroke:.019em;
+  background-color:#d6ffed;
 }
-.ranks span {
-  position: relative;
-  outline: none;
-  font-size: min(5.86vw, 29px);
-  line-height: 1;
+.ranks span { outline:none; font-size:min(5.48vw,27px) }
+.token.face.red, .ranks.red span {
+  color:#900819;
+  background-image:url('/art/jade-render-red.webp');
 }
-.token.face.red, .ranks.red span { color: #900819 }
-.token.face.black, .ranks.black span { color: #0a222a }
-.token.face::after, .ranks span::after {
-  content: '';
-  position: absolute;
-  inset: 8.3%;
-  border-radius: 50%;
-  border: max(1px, .038em) solid currentColor;
-  opacity: .9;
-  box-shadow: 0 .018em 0 #ffffffda, inset 0 .017em .01em #17483249;
-  pointer-events: none;
+.token.face.black, .ranks.black span {
+  color:#0a222a;
+  background-image:url('/art/jade-render-black.webp');
 }
-
 /* Reflect a single sweep of light only when a counter is picked up. */
 .square.chosen .stone {
   transform: translateY(-8%);
@@ -95,3 +82,24 @@
   50%, 100% { visibility: visible }
 }
 .still .square.chosen .token::before { display: none }
+
+/* Keep 32 native buttons and the original keyboard order. Only swap the
+   counters once WebGL has drawn successfully. No timing or layout changes. */
+.jade-layer {
+  --cloud-map: url('/art/jade.webp');
+  --ice-map: url('/art/jade-face.webp');
+  position:absolute; inset:0; width:100%; height:100%; z-index:1;
+  pointer-events:none; visibility:hidden;
+}
+.jade-layer[data-ready] { visibility:visible }
+.grid:has(> .jade-layer[data-ready]) { isolation:isolate }
+.grid:has(> .jade-layer[data-ready]) > .square {
+  isolation:auto; z-index:auto;
+}
+.grid:has(> .jade-layer[data-ready]) > .square::before { z-index:0 }
+.grid:has(> .jade-layer[data-ready]) .stone { opacity:0; animation:none }
+.grid:has(> .jade-layer[data-ready]) :is(.seal-sign,.target,.next-seal) { z-index:2 }
+@media (prefers-reduced-motion: reduce) {
+  .grid .stone, .grid .stone .token, .grid .stone .token::before { animation:none; transition:none }
+  .stone.flipping::before, .grid .depart, .grid .pulse, .grid .claim { display:none }
+}

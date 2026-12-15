@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 import {
-  BookOpen, House, Check, ChevronDown, CircleHelp, Clock3, Flag, Handshake, LogOut, Music2, Music4,
+  BookOpen, House, Check, ChevronDown, CircleHelp, Clock3, Flag, Handshake, LogOut, MessageCircle, Music2, Music4,
   RotateCcw, ScrollText, Settings as Gear, Swords, Undo2, Users, Volume2, VolumeX,
 } from 'lucide-react'
 import { createMatch, isPiece, WIN_SCORE, skillTargets, targets, type Action, type Seat, type Skill, type Variant } from './game/rules.ts'
@@ -11,6 +11,7 @@ import type { Difficulty } from './game/ai.ts'
 import { playSound, setAudio, unlockAudio } from './audio.ts'
 import { useRoom } from './useRoom.ts'
 import { Cover, PhoneTools, RotationHint, Wordmark, tabFlag, flagTab } from './ui/Cover.tsx'
+import { quote, useMaster } from './ui/Master.tsx'
 import { Board, Jewel } from './ui/Board.tsx'
 import { DiceStage } from './ui/Dice.tsx'
 import { Chat, ChatButton, Opening } from './ui/Online.tsx'
@@ -21,8 +22,8 @@ const titles: Record<Panel, string> = {
   more: '更多', rules: '玩法說明', prefs: '對局設定', lobby: '線上對戰', difficulty: '電腦難度', switch: '切換玩法',
   history: '對局棋譜', previous: '對局棋譜', skillInfo: '對手棋術', restart: '重新開局', resign: '認輸', leave: '離開房間', end: '對局結束', draw: '對手提和',
 }
-const levelInfo = { easy: '熟悉翻棋與棋術', normal: '兼顧吃子與奪印', hard: '預判攻防，步步爭印' }
-const classicLevels = { easy: '熟悉棋子走吃', normal: '判斷交換與子力', hard: '預判攻防與追擊' }
+const levelInfo = { easy: '熟悉翻棋與棋術', normal: '兼顧吃子與奪印', hard: '推演印路與反奪，最久約 5 秒' }
+const classicLevels = { easy: '熟悉棋子走吃', normal: '判斷交換與子力', hard: '推演交換與殘局，最久約 5 秒' }
 // Never show a suspended local game to the player during the online roll.
 const coveredBoards = {
   seals: createMatch(0, () => 0).game,
@@ -101,6 +102,9 @@ export default function App() {
   const opening = throwing || (!paired && cpu.opening)
   const { board, history, sides, scores, result } = game
   const id = inRoom ? room!.code + '/' + room!.round + '/' + seat : String(cpu.id)
+  const talking = !paired && !room && !connecting && !onCover && !conflict && cpu.ready
+  const master = useMaster(id, game, opening, talking && (!panel || panel === 'end'), prefs)
+  const thinking = !paired && !opening && !result && level === 'hard' && game.turn === 1
   const previous = useRef({ id, length: history.length })
   const returningToSolo = !inRoom && previous.current.id !== id
   const threat = !classic && !opening && !result && scores[rival] === WIN_SCORE - 1
@@ -263,7 +267,7 @@ export default function App() {
     } else if (cell) notify('請選擇己方明子或翻開暗子')
   }
   const status = result ? conclusion : reconnecting ? '重新連線中' : opening ? '擲骰定先手' : skill ? spells[skill].title :
-    myTurn ? '你的回合' : online ? '對手回合' : '電腦思考中'
+    myTurn ? '你的回合' : online ? '對手回合' : thinking ? '玄機子沉思中…' : '電腦思考中'
   function message() {
     if (result) return resultText(result, seat)
     if (reconnecting) return '正在恢復棋局…'
@@ -281,11 +285,14 @@ export default function App() {
     const self = seat === s
     const name = inRoom ? room!.players[s]!.name : self ? (cpu.practice ? '你 · 練習' : '你') : '玄機子'
     const side = sides[s]
+    const canTalk = !self && !paired && prefs.dialogue
     return <div className={'player' + (self ? ' self' : '') + (game.turn === s && !result && !opening ? ' active' : '')}>
-      <span className="portrait"><i/></span>
+      {canTalk ? <button className={'portrait sage' + (thinking ? ' thinking' : '')} aria-label="與玄機子交談"
+        title="與玄機子交談" onClick={master.choose}><i/><MessageCircle aria-hidden="true"/></button>
+        : <span className="portrait"><i/></span>}
       <div className="identity">
         <div className="who">
-          <strong title={name}>{name}</strong>
+          <strong title={name}>{canTalk ? <button className="sage-name" onClick={master.choose}>{name}</button> : name}</strong>
           {!self && !inRoom && <button className="level" aria-label={'電腦難度 ' + levels[level]} onClick={() => setPanel('difficulty')}>{levels[level]}<ChevronDown/></button>}
           {side ? <span className={'camp ' + side}>{side === 'red' ? '紅方' : '黑方'}</span>
             : !opening && game.turn === s && <span className="camp">先手</span>}
@@ -472,6 +479,8 @@ export default function App() {
       </>
       case 'end': return result && <div className="center">
         <p>{resultText(result, seat)} · 共 {history.length} 手</p>
+        {!online && master.latest && ['win','lose','draw'].includes(master.latest.cue) &&
+          <blockquote className="parting">玄機子「{quote(master.latest)}」</blockquote>}
         {classic ? <h3>經典暗棋 · 我方吃子 {history.filter(m => m.captured && m.seat === seat).length} 枚</h3> :
           <h3>我方 {scores[seat]}　<Jewel lit/>　{scores[rival]} 對手</h3>}
         {online && <p>{opponent?.left ? '對手已離開房間' : me?.rematch ? '等待對手同意再戰' : opponent?.rematch ? '對手邀你再戰一局' : '再戰將重新選擇先後手'}</p>}
@@ -511,6 +520,7 @@ export default function App() {
           <div className="status" role="status">
             <div className="turn"><span/>{status}<span/></div>
             <div className="prompt">{message()}</div>
+            {!panel && master.strip}
             {threat && <button className="threat" aria-expanded={showThreats} aria-controls={showThreats ? 'threat-list' : undefined}
               onClick={() => { inspect(showThreats ? null : -1); playSound('preview') }}>
               對手已有兩枚靈印，再奪一印即勝<ChevronDown aria-hidden="true"/>
@@ -520,7 +530,7 @@ export default function App() {
         </div>
         {showThreats && <ThreatList game={game} lines={lines} selected={lines[inspection]}
           choose={line => inspect(lines.indexOf(line))}/>}
-        <Board key={id} game={game} threat={showThreats ? lines[inspection] : undefined} onPreview={() => inspect(null)} chosen={chosen} options={prefs.hints || skill ? options : []} sources={sources} onCell={myTurn ? clickCell : undefined}>
+        <Board key={id} game={game} quality={prefs.quality} motion={prefs.motion} threat={showThreats ? lines[inspection] : undefined} onPreview={() => inspect(null)} chosen={chosen} options={prefs.hints || skill ? options : []} sources={sources} onCell={myTurn ? at => { master.close(); clickCell(at) } : undefined}>
           {opening && dice && <DiceStage key={id} dice={dice} seat={seat} online={throwing}
             motion={prefs.motion} offset={throwing ? clockOffset : 0}
             blocked={throwing && (reconnecting || !opponent?.online)}
@@ -535,7 +545,7 @@ export default function App() {
             <b>經典暗棋</b><span>第 {history.length + (result ? 0 : 1)} 手</span>
           </div> : <div className="spells">{skillIds.map(s => {
             const used = game.used[seat].includes(s)
-            return <button className={'spell ' + s} key={s} onClick={() => toggleSkill(s)}
+            return <button className={'spell ' + s} key={s} onClick={() => { master.close(); toggleSkill(s) }}
               aria-pressed={s === skill} disabled={used || !myTurn} onPointerEnter={() => setHint(s)} onPointerLeave={() => setHint(null)}>
               <SpellIcon skill={s}/><span><b>{spells[s].title}</b><small>{used ? '已施展' : skill === s ? '點擊取消' : spells[s].sub}</small></span>
             </button>

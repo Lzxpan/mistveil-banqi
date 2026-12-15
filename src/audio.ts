@@ -43,7 +43,7 @@ function render(ctx: AudioContext, voice: Voice) {
 
 let effects = true
 let music = false
-let track: Track = 'guqin'
+let track: Track = 'bamboo'
 let effectsGain = .8
 let musicGain = .5
 
@@ -54,6 +54,10 @@ function createEngine(ctx: AudioContext) {
   ambience.gain.value = music ? musicGain : 0
   fx.connect(ctx.destination)
   ambience.connect(ctx.destination)
+  const speech = ctx.createGain()
+  speech.connect(ctx.destination)
+  let pending: AbortController | undefined
+  let speaking: AudioBufferSourceNode | undefined
   const buffers = new Map<Voice, AudioBuffer>()
   const active = new Set<AudioBufferSourceNode>()
 
@@ -104,11 +108,65 @@ function createEngine(ctx: AudioContext) {
     timer = window.setTimeout(schedule, 410)
   }
 
+  function cancelVoice() {
+    pending?.abort()
+    pending = undefined
+    if (speaking) {
+      speaking.stop()
+      speaking = undefined
+    }
+  }
+
+  function stopVoice() {
+    cancelVoice()
+    sync()
+  }
+
+  // Dialogue stays independent of effects. Only lower the score after the clip
+  // is decoded. A late fetch/decode cannot replace a newer line or resume after hiding.
+  async function playVoice(url: string, volume: number) {
+    cancelVoice()
+    if (document.hidden || !url || !Number.isFinite(volume) || volume <= 0) return sync()
+    const request = pending = new AbortController()
+    sync()
+    const timeout = window.setTimeout(() => {
+      if (pending === request) stopVoice()
+    }, 3000)
+    try {
+      const response = await fetch(url, { signal: request.signal })
+      if (!response.ok) return
+      const buffer = await ctx.decodeAudioData(await response.arrayBuffer())
+      if (pending !== request || document.hidden) return
+      const source = ctx.createBufferSource()
+      source.buffer = buffer
+      source.connect(speech)
+      speech.gain.value = Math.min(1, volume)
+      source.onended = () => {
+        source.disconnect()
+        if (speaking === source) {
+          speaking = undefined
+          sync()
+        }
+      }
+      source.start(ctx.currentTime + .04)
+      speaking = source
+    } catch {
+      // The text remains available even if the file is missing or unsupported.
+    } finally {
+      window.clearTimeout(timeout)
+      if (pending === request) {
+        pending = undefined
+        sync()
+      }
+    }
+  }
+
   function sync() {
     const now = ctx.currentTime
     const enableFx = effects && !document.hidden
     const enableMusic = music && !document.hidden
-    const pause = !enableFx && !enableMusic
+    if (document.hidden || (playing && playing !== track)) cancelVoice()
+    const pause = !enableFx && !enableMusic && !pending && !speaking
     if (playing && (!enableMusic || playing !== track)) {
       window.clearTimeout(timer)
       band?.stop(pause)
@@ -123,7 +181,8 @@ function createEngine(ctx: AudioContext) {
     }
     // A slider change must never restart the other channel or its score.
     fx.gain.setTargetAtTime(enableFx ? effectsGain : 0, now, .009)
-    ambience.gain.setTargetAtTime(enableMusic ? musicGain : 0, now, .03)
+    const level = speaking ? musicGain * 10 ** (-6 / 20) : musicGain
+    ambience.gain.setTargetAtTime(enableMusic ? level : 0, now, speaking ? .014 : .04)
     if (!enableFx) {
       for (const source of active) source.stop(pause ? now : now + .05)
       active.clear()
@@ -194,7 +253,7 @@ function createEngine(ctx: AudioContext) {
   }
 
   document.addEventListener('visibilitychange', sync)
-  return { ctx, play, sync }
+  return { ctx, play, sync, playVoice, stopVoice }
 }
 
 let engine: ReturnType<typeof createEngine> | undefined
@@ -216,10 +275,10 @@ function fraction(level: number, fallback: number) {
   return Math.min(100, Math.max(0, Number.isFinite(level) ? level : fallback)) / 100
 }
 
-export function setAudio(sfx: boolean, bgm: boolean, tune: Track = 'guqin', sfxLevel = 80, musicLevel = 50): void {
+export function setAudio(sfx: boolean, bgm: boolean, tune: Track = 'bamboo', sfxLevel = 80, musicLevel = 50): void {
   effectsGain = fraction(sfxLevel, 80)
   musicGain = fraction(musicLevel, 50)
-  track = tune === 'bamboo' ? 'bamboo' : 'guqin'
+  track = tune === 'guqin' ? 'guqin' : 'bamboo'
   effects = sfx && effectsGain > 0
   music = bgm && musicGain > 0
   engine?.sync()
@@ -227,4 +286,13 @@ export function setAudio(sfx: boolean, bgm: boolean, tune: Track = 'guqin', sfxL
 
 export function playSound(cue: Cue): void {
   if (effects && engine && !document.hidden) engine.play(cue)
+}
+
+/** Volume is linear from 0 to 1. The caller owns the dialogue preference. */
+export function playVoice(url: string, volume: number): void {
+  void engine?.playVoice(url, volume)
+}
+
+export function stopVoice(): void {
+  engine?.stopVoice()
 }

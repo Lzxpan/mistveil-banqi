@@ -7,5 +7,6 @@ import './ui/jade.css'
 import './ui/dawn.css'
 import './ui/mobile.css'
 import './ui/mobile-dialogs.css'
+import './ui/master.css'
 
 createRoot(document.getElementById('root')!).render(<App />)

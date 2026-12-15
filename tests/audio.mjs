@@ -14,8 +14,7 @@ const errors = []
 const page = await browser.newPage()
 page.on('pageerror', e => errors.push(e.message))
 
-// Optional 16-bit PCM exports, without normalization or gain changes.
-async function saveWav(track, rate, frames) {
+function stereoWav(rate, frames) {
   const bytes = frames * 4
   const wav = Buffer.alloc(44 + bytes)
   wav.write('RIFF', 0)
@@ -30,6 +29,12 @@ async function saveWav(track, rate, frames) {
   wav.writeUInt16LE(16, 34)
   wav.write('data', 36)
   wav.writeUInt32LE(bytes, 40)
+  return wav
+}
+
+// Optional 16-bit PCM exports, without normalization or gain changes.
+async function saveWav(track, rate, frames) {
+  const wav = stereoWav(rate, frames)
   for (let start = 0; start < frames; start += 131072) {
     const data = await page.evaluate(start => {
       const end = Math.min(start + 131072, window.rendered.length)
@@ -58,8 +63,17 @@ try {
       compilerOptions: { target: ts.ScriptTarget.ES2023, module: ts.ModuleKind.ESNext },
     }).outputText)
   }
+  // A 1-second reference tone exercises real decoding and playback, without
+  // bundling a recording or depending on the availability of a voice service.
+  const line = stereoWav(8000, 8000)
+  for (let frame = 0; frame < 8000; frame++) {
+    const sample = Math.round(8000 * Math.sin(frame * Math.PI / 16))
+    for (const offset of [44, 46]) line.writeInt16LE(sample, offset + frame * 4)
+  }
   await page.route('**/*', route => {
     const path = new URL(route.request().url()).pathname
+    if (path === '/speech.wav') return route.fulfill({ contentType: 'audio/wav', body: line })
+    if (path === '/damaged.wav') return route.fulfill({ contentType: 'audio/wav', body: 'bad audio' })
     if (path === '/') return route.fulfill({ contentType: 'text/html', body: '<button>play</button>' })
     if (!sources.has(path)) return route.abort()
     return route.fulfill({ contentType: 'text/javascript', body: sources.get(path) })
@@ -73,6 +87,24 @@ try {
     const report = await page.evaluate(async key => {
       const { scores, instruments, renderTrack, ensemble, tracks } = window.music
       const score = scores[key]
+      const { notes, length } = score
+      const unit = key === 'guqin' ? .445 : .16
+      const phrases = key === 'guqin' ? 16 : 32
+      const beats = key === 'guqin' ? 8 : 12
+      const theme = key === 'guqin' ? 'qin' : 'xiao'
+      const motif = notes.filter(n => n.part === theme && n.at < beats * unit)
+        .map(n => [Number((n.at / unit).toFixed(2)), n.pitch])
+      // Check phrase starts in the actual performance, including the variation.
+      for (let phrase = 0; phrase < phrases; phrase++) {
+        if (!notes.some(n => n.part === 'qin' && Math.abs(n.at - phrase * beats * unit) < 1e-7)) {
+          throw Error('樂句未按指定拍速開始')
+        }
+      }
+      if (!notes.every(n => n.at >= 0 && n.duration > 0 && n.at + n.duration <= length)) {
+        throw Error('樂句超出循環範圍')
+      }
+      const flute = variation => notes.filter(n => n.part === 'dizi' && (n.at >= length / 2) === variation)
+        .map(n => n.pitch)
       // Find actual, overlapping notation, then render each stem independently
       // in that same window. Merely declaring ten instrument names cannot pass.
       const windowStart = score.notes.find(n =>
@@ -104,10 +136,18 @@ try {
       return {
         track: tracks[key], notes: score.notes.length, seconds: mix.duration, frames: mix.length, rate: mix.sampleRate,
         peak, rms: Math.sqrt(sum / (2 * mix.length)), stereo: Math.sqrt(spread / mix.length),
-        togetherAt: windowStart, stems,
+        togetherAt: windowStart, stems, motif, fluteA: flute(false), fluteB: flute(true),
+        seam: Math.max(Math.abs(left[0]-left.at(-1)), Math.abs(right[0]-right.at(-1))),
       }
     }, track)
-    console.log(report)
+    const { motif, fluteA, fluteB, ...mix } = report
+    console.log(mix)
+    assert.deepEqual(motif, track === 'guqin'
+      ? [[0,-7],[.25,5],[1.5,7],[2,9],[3.5,7],[5,0],[5.4,5]]
+      : [[.5,2],[3,7],[6,10],[8,7],[10,5]])
+    assert.ok(fluteA.length && fluteB.length)
+    assert.notDeepEqual(fluteA, fluteB)
+    assert.ok(report.seam < .001, '循環交界振幅差過大')
     assert.equal(report.seconds, track === 'guqin' ? 56.96 : 61.44)
     assert.equal(Object.keys(report.stems).length, 10)
     for (const [part, peak] of Object.entries(report.stems)) assert.ok(peak > .0005, part)
@@ -180,8 +220,39 @@ try {
     initial: [80, 50], sliders: [20, 90], switched: true, effects: [true, true, true],
     noEffects: [0, 43], muted: true, noMusic: [40, 0], background: 'suspended', returned: 'running', stopped: 'suspended',
   })
+  await page.evaluate(() => {
+    window.audio.setAudio(true, true, 'guqin', 80, 60)
+    window.audio.playSound('turn')
+    window.audio.playVoice('/speech.wav', .7)
+  })
+  await page.waitForFunction(() => {
+    const [fx, music, speech] = window.buses
+    return Math.abs(speech.gain.value - .7) < .001 && Math.abs(music.gain.value - .301) < .002 &&
+      Math.abs(fx.gain.value - .8) < .001
+  }, null, { timeout: 4000 })
+  const restored = () => page.waitForFunction(() => Math.abs(window.buses[1].gain.value - .6) < .001)
+  await restored()
+  await page.evaluate(() => window.audio.playVoice('/speech.wav', .4))
+  await page.waitForFunction(() => window.buses[1].gain.value < .315)
+  await page.evaluate(() => window.audio.stopVoice())
+  await restored()
+  await page.evaluate(() => window.audio.playVoice('/damaged.wav', .5))
+  await page.waitForTimeout(250)
+  assert.ok(await page.evaluate(() => Math.abs(window.buses[1].gain.value - .6) < .001))
+  // Narration has its own switch even when effects and the music are both off.
+  await page.evaluate(() => {
+    window.audio.setAudio(false, false)
+    window.audio.playVoice('/speech.wav', .55)
+  })
+  await page.waitForFunction(() => Math.abs(window.buses[2].gain.value - .55) < .001 &&
+    window.buses[2].context.state === 'running')
+  await page.evaluate(() => {
+    Object.defineProperty(document, 'hidden', { value: true, configurable: true })
+    document.dispatchEvent(new Event('visibilitychange'))
+  })
+  await page.waitForFunction(() => window.buses[2].context.state === 'suspended')
   assert.deepEqual(errors, [])
-  console.log('✔ 兩首十聲部合奏、即時切曲、獨立音量、新提示音與背景暫停')
+  console.log('✔ 雙倍拍速、主題與變奏、循環、十聲部、切曲、獨立音量、語音降低配樂 6 dB、解碼失敗與背景暫停')
 } finally {
   await browser.close()
 }

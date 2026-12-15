@@ -1,0 +1,83 @@
+/* Dialogue belongs to the local table. Only the player's gesture opens the reply controls. */
+.sage-name { display:inline; font:inherit; letter-spacing:inherit; white-space:nowrap }
+.sage-name:hover { color:var(--aqua) }
+.sage .lucide {
+  position:absolute; z-index:2; right:-3px; bottom:-2px; padding:3px;
+  width:clamp(17px,2.45cqw,27px); height:auto; border-radius:50%;
+  color:#ffedbd; background:#0a4a45; border:1px solid #f3ce87;
+}
+.thinking::before { animation:sage-light 1.4s ease-in-out alternate infinite }
+@keyframes sage-light { to { box-shadow:0 0 12px #ffe0a0; border-color:#fff6bc } }
+.parting { margin:14px 0; color:#c2efe6; font:600 16px/1.65 var(--serif) }
+
+.master-talk {
+  display:flex; gap:2px; align-items:center; justify-content:center;
+  border:1px solid #d3ae6973; border-radius:7px;
+  background:linear-gradient(110deg,#103f41f5,#05262bf5); color:#ffebbc;
+  font:500 clamp(13px,1.65cqw,17px)/1.4 var(--serif);
+  text-align:left; max-width:100%; text-shadow:none;
+}
+.master-talk button { min-width:30px; min-height:34px; color:inherit }
+.master-talk .quotation { flex:1; gap:.45em; text-align:left; padding-inline:7px; justify-content:flex-start }
+.master-talk .quotation .lucide { color:var(--aqua); width:1.05em }
+.master-talk .quotation span { text-wrap:pretty }
+.master-talk .answer { flex:1; padding:3px 4px; color:#bff8e5 }
+.master-talk .answer span { display:none }
+.master-talk .answer b { white-space:nowrap }
+.master-talk button:disabled { opacity:.35 }
+.master-talk button:not(:disabled):hover { color:white; background:#fff1 }
+.master-talk .end-talk,.master-talk .history { color:#f5d99c }
+.master-talk .answer+.answer { border-left:1px solid #b6dcbe42 }
+.status:has(.master-talk) .prompt { display:none }
+
+/* When there is a free margin, dock the conversation beside the opponent
+   without obscuring the last move, a threat or any of the 32 squares. */
+@media (min-width:1120px) and (min-height:571px) and (min-aspect-ratio:5/3) {
+  .status:has(.master-talk) .prompt { display:block }
+  .master-talk {
+    position:absolute; right:calc(100% + 20px); top:0;
+    width:min(250px,calc((100vw - 100cqw)/2 - 36px)); padding:9px;
+    border-radius:15px 3px 15px 15px;
+    box-shadow:0 6px 20px #031f2580,inset 0 0 0 3px #f4daa20c;
+    animation:unfold .24s ease-out;
+  }
+  .master-talk.choices { display:grid; grid-template-columns:1fr auto }
+  .master-talk .answer { min-height:40px; grid-column:1/-1; border:0; border-bottom:1px solid #b6dcbe42 }
+  .master-talk .answer span { display:block }
+  .master-talk .answer b { display:none }
+  .master-talk .history { justify-self:start }
+  .master-talk .quotation { line-height:1.65; padding:0 3px }
+  .master-talk.log { flex-wrap:wrap }
+  .master-talk.log .quotation { order:-1; flex-basis:100% }
+  .master-talk.log .end-talk { margin-left:auto }
+}
+@media (max-width:600px) and (orientation:portrait), (max-height:570px) and (orientation:landscape) {
+  .match .master-talk { font-size:13px; margin:0; min-width:0; line-height:1.2 }
+  .match .master-talk button { min-height:38px; min-width:34px; line-height:1.25 }
+  .match .master-talk .answer { min-width:40px }
+  .match .master-talk .quotation { white-space:normal; gap:4px }
+  .match .master-talk .quotation .lucide { display:none }
+  .match .sage .lucide { width:16px; padding:2px }
+}
+@media (max-height:570px) and (orientation:landscape) {
+  .match .master-talk { max-height:42px; width:min(440px,100%); font-size:clamp(13px,1.85vw,16px) }
+  .match .master-talk .answer { height:38px }
+  .match .master-talk .quotation span { display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2; overflow:hidden }
+  .match .master-talk.log .quotation { padding-inline:1px }
+  .match .status:has(.master-talk) { gap:6px }
+  .match .status:has(.master-talk) .turn { font-size:clamp(15px,2vw,19px) }
+}
+@media (prefers-reduced-motion:reduce) {
+  .master-talk,.thinking::before { animation:none }
+}
+
+/* Anchor the board even as a quote, a move hint or a reply replaces the
+   previous line. Small landscape devices already have a fixed 44px rail. */
+@media (orientation:portrait), (min-height:571px) and (max-aspect-ratio:5/3), (min-height:571px) and (max-width:1119px) {
+  .match .table:has(.sage-name) .status > :is(.master-talk,.prompt) {
+    margin-top:0; min-height:42px; line-height:1.25; align-items:center;
+  }
+  .match .table:has(.sage-name) .status:not(:has(.master-talk)) .prompt {
+    display:flex; justify-content:center;
+  }
+}

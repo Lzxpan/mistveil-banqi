@@ -3,7 +3,10 @@ import { HEIGHT, WIDTH, glyph, isPiece, nextSeal, type Game } from '../game/rule
 import { position, sideName } from '../game/table.ts'
 import type { Threat } from './Variants.tsx'
 import { playSound } from '../audio.ts'
+import { JadeLayer, type Quality } from './JadeLayer.tsx'
 import './seals.css'
+
+export type { Quality }
 
 const files = Array.from({ length: WIDTH }, (_, i) => position(i)[0])
 const ranks = Array.from({ length: HEIGHT }, (_, i) => position(i * WIDTH).slice(1))
@@ -30,11 +33,13 @@ interface Props {
   sources?: number[]
   onCell?: (at: number) => void
   mini?: boolean
+  quality?: Quality
+  motion?: boolean
   threat?: Threat
   onPreview?: () => void
   children?: ReactNode
 }
-export function Board({ game, chosen, options = [], sources = [], onCell, mini, children, threat, onPreview }: Props) {
+export function Board({ game, chosen, options = [], sources = [], onCell, mini, children, threat, onPreview, quality = 'auto', motion = true }: Props) {
   const [focus, setFocus] = useState(0)
   const [preview, setPreview] = useState<number | null>(null)
   const rolling = !!children
@@ -112,6 +117,7 @@ export function Board({ game, chosen, options = [], sources = [], onCell, mini, 
           {target && <span className="target"/>}
         </button>
       })}
+      {!mini && quality !== 'low' && <JadeLayer key={quality} quality={quality} game={game} chosen={chosen} motion={motion}/>}
     </div>
     {children}
   </div>

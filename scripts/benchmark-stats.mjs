@@ -9,8 +9,8 @@ const round = n => Number(n.toFixed(6))
 
 // Aggregate all colors, turn orders and (for the overall opening statistic)
 // all three matchups within each deck before resampling those 50 units.
-export function interval(deckScores) {
-  assert.equal(deckScores.length, pairCount)
+export function interval(deckScores, expectedPairs = pairCount) {
+  assert.equal(deckScores.length, expectedPairs)
   const random = rng(seed('ci'))
   const draws = []
   for (let i = 0; i < resamples; i++) {

@@ -18,13 +18,13 @@ const timbres: Record<Part, Timbre> = {
     modes: [[1, .38, 1.1], [2, .26, .68], [3.01, .28, .39], [5.01, .19, .29], [7, .1, .14], [11, .06, .09]] },
   yangqin: { root: 440, gain: .083, pan: .56, attack: .0024, noise: .095,
     modes: [[1, .34, 2.9], [1.004, .27, 2.7], [2.008, .16, 1.85], [3.01, .12, 1.23], [4.02, .1, .74], [7.1, .08, .4]] },
-  xiao: { root: 440, gain: .084, pan: -.12, attack: .078, noise: .08, vibrato: .0028,
+  xiao: { root: 440, gain: .084, pan: -.12, attack: .05, noise: .08, vibrato: .0028,
     modes: [[1, .72], [2, .19], [3, .082], [4, .038], [6, .012]] },
-  dizi: { root: 440, gain: .045, pan: .33, attack: .046, noise: .055, vibrato: .0036,
+  dizi: { root: 440, gain: .045, pan: .33, attack: .035, noise: .055, vibrato: .0036,
     modes: [[1, .61], [2, .28], [3, .16], [4, .13], [5, .085], [6, .05], [8, .026]] },
-  erhu: { root: 220, gain: .071, pan: -.35, attack: .14, noise: .025, vibrato: .009,
+  erhu: { root: 220, gain: .071, pan: -.35, attack: .092, noise: .025, vibrato: .009,
     modes: [[1, .36], [2, .31], [3, .21], [4, .13], [5, .15], [6, .066], [8, .1], [9, .044], [12, .018]] },
-  sheng: { root: 220, gain: .048, pan: .2, attack: .19, noise: .013, vibrato: 0,
+  sheng: { root: 220, gain: .048, pan: .2, attack: .12, noise: .013, vibrato: 0,
     modes: [[1, .4], [2, .12], [3, .15], [5, .083], [6, .045], [7, .032]] },
   drum: { root: 79, gain: .18, pan: 0, attack: .002, noise: .21,
     modes: [[1, .69, .92], [1.51, .28, .52], [2.16, .21, .23], [4.17, .16, .085], [6.3, .09, .045]] },
@@ -63,7 +63,8 @@ function synth(ctx: BaseAudioContext, part: Part) {
 // Each instrument has a fixed seat. Only one short stereo room response is
 // needed for the entire ensemble. Game cues stay on a separate dry bus.
 function makeRoom(ctx: BaseAudioContext) {
-  const n = Math.round(1.65 * ctx.sampleRate)
+  // Shorter reflections leave the rapid plucked notes distinct at double tempo.
+  const n = Math.round(1.08 * ctx.sampleRate)
   const impulse = ctx.createBuffer(2, n, ctx.sampleRate)
   let seed = 129
   for (let channel = 0; channel < 2; channel++) {
@@ -83,7 +84,7 @@ function makeRoom(ctx: BaseAudioContext) {
 export function ensemble(ctx: BaseAudioContext, output: AudioNode) {
   const input = ctx.createGain()
   const wet = ctx.createGain()
-  wet.gain.value = .67
+  wet.gain.value = .48
   input.connect(output)
   input.connect(makeRoom(ctx)).connect(wet).connect(output)
   const voices = new Map<Part, { sample: AudioBuffer, seat: StereoPannerNode }>()

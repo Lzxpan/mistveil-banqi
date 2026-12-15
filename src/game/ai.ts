@@ -4,6 +4,8 @@ import {
   type Action, type Game, type Match, type Piece, type Rank, type Seat,
 } from './rules.ts'
 
+import { chooseHard } from './hard.ts'
+
 export type Difficulty = 'easy' | 'normal' | 'hard'
 type Move = Extract<Action, { type: 'move' }>
 
@@ -150,9 +152,10 @@ function evaluate({ game, deck }: Match, includeInitiative = true): number {
   return score + initiative * 0.8
 }
 
-export function chooseAction(game: Game, difficulty: Difficulty, rng = Math.random): Action {
+export function chooseAction(game: Game, difficulty: Difficulty, rng = Math.random, limits?: { nodes: number }): Action {
   const random = <T>(items: T[]) => items[Math.floor(rng() * items.length)]!
   if (game.result) throw new Error('對局已結束')
+  if (difficulty === 'hard') return chooseHard(game, unseen(game), rng, limits?.nodes)
   if (game.sides[game.turn] === null) return random(legalActions(game, false))
 
   const moves = orderedMoves(game, true)
@@ -172,8 +175,7 @@ export function chooseAction(game: Game, difficulty: Difficulty, rng = Math.rand
     return random(options)
   }
 
-  const hard = difficulty === 'hard'
-  const samples = sampleDecks(deck, hard ? 14 : 6, rng)
+  const samples = sampleDecks(deck, 6, rng)
   const last = game.history.at(-2)?.action
   const roots = options.map((action, i) => {
     const outcomes = action.type === 'flip'
@@ -187,12 +189,12 @@ export function chooseAction(game: Game, difficulty: Difficulty, rng = Math.rand
       if (last?.type === 'move' && action.from === last.to && action.to === last.from) bonus -= 35
       if (game.repetitions?.[positionKey(outcomes[0]!.game)]) bonus -= 45
     }
-    return { action, outcomes, bonus: bonus + rng() * (hard ? 1 : 5) }
+    return { action, outcomes, bonus: bonus + rng() * 5 }
   })
 
   // Iterative deepening with alpha-beta pruning. Below the sampled root a player
   // can always elect to reveal a piece instead of making a losing forced move.
-  const deadline = performance.now() + (hard ? 230 : 35)
+  const deadline = performance.now() + 35
   const timeout = Symbol()
   let visited = 0
   function search(match: Match, depth: number, alpha: number, beta: number): number {
@@ -214,7 +216,7 @@ export function chooseAction(game: Game, difficulty: Difficulty, rng = Math.rand
   }
 
   let choice = options[0]!
-  for (let depth = 0; depth <= (hard ? 6 : 2); depth++) {
+  for (let depth = 0; depth <= 2; depth++) {
     let best = -Infinity
     let next = choice
     try {
