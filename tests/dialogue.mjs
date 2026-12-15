@@ -12,9 +12,12 @@ const root = process.env.URL || 'http://127.0.0.1:' + port
 const local = url => ['127.0.0.1','localhost','[::1]'].includes(url.hostname)
 assert.ok(local(new URL(root)), '對話測試限本機使用')
 const errors = []
+const files = new Map(Object.entries(sayings).flatMap(([cue,lines])=>
+  lines.map((line,index)=>[line,'voice/a3/' + cue + index + '.mp3'])))
+const requests = new WeakMap()
 let browser
 
-async function visit(mobile) {
+async function visit(mobile,legacy = false) {
   const page = await browser.newPage({
     viewport: mobile ? {width:568,height:320} : {width:1366,height:768},
     isMobile:mobile, hasTouch:mobile, locale:'zh-TW',
@@ -22,10 +25,81 @@ async function visit(mobile) {
   page.setDefaultTimeout(10000)
   page.on('pageerror',e=>errors.push(e.message))
   page.on('console',m=>{ if (m.type() === 'error') errors.push(m.text()) })
+  requests.set(page,[])
+  page.on('request',request=>{
+    if (new URL(request.url()).pathname.endsWith('.mp3')) requests.get(page).push(request.url())
+  })
+  await page.addInitScript(legacy=>{
+    if (legacy && !localStorage.getItem('mist-preferences')) {
+      localStorage.setItem('mist-preferences',JSON.stringify({voice:false,voiceLevel:70,music:false,sound:false}))
+    }
+    // Observe real playback on the voice bus, separate from synthesized music and effects.
+    const buses = []
+    const connect = AudioNode.prototype.connect
+    const spoken = window.spoken = []
+    AudioNode.prototype.connect = function(to,...args) {
+      if (to instanceof AudioDestinationNode) buses.push(this)
+      if (this instanceof AudioBufferSourceNode && to === buses[2]) {
+        const start = this.start
+        const stop = this.stop
+        this.start = function(when,...args) {
+          const entry = {duration:this.buffer.duration,ended:false,stopped:false}
+          this.stop = function(...args) {
+            entry.stopped = true
+            return stop.apply(this,args)
+          }
+          this.addEventListener('ended',()=>{
+            entry.ended = true
+            entry.elapsed = this.context.currentTime - when
+          })
+          spoken.push(entry)
+          return start.call(this,when,...args)
+        }
+      }
+      return connect.call(this,to,...args)
+    }
+    window.voiceLevel = () => Math.round(buses[2]?.gain.value*100)
+  },legacy)
   // A Pages build points at the public server even if served on loopback.
   await page.routeWebSocket(url=>!local(url),ws=>ws.close())
   await page.goto(root)
   return page
+}
+
+async function heard(page,line,count,level=70) {
+  await page.waitForFunction(([n,gain])=>window.spoken.length>=n && window.voiceLevel()===gain,[count,level])
+  const played = await page.evaluate(()=>window.spoken)
+  assert.equal(played.length,count,'每次只播一句')
+  assert.ok(played.at(-1).duration > .5)
+  assert.equal(requests.get(page).at(-1),new URL(files.get(line),root).href,line)
+}
+
+async function recordings() {
+  // Use a new context after the game tests so this scan cannot prime their cache.
+  const page = await browser.newPage()
+  await page.goto(root)
+  const count = await page.evaluate(async paths=>{
+    const ctx = new OfflineAudioContext(1,1,24000)
+    const seen = new Map()
+    for (const path of paths) {
+      const response = await fetch(path,{redirect:'error'})
+      if (!response.ok || !response.headers.get('content-type')?.startsWith('audio/mpeg')) {
+        throw Error('配音缺少或格式錯誤 ' + path)
+      }
+      const audio = await ctx.decodeAudioData(await response.arrayBuffer())
+      const wave = audio.getChannelData(0)
+      let sum = 0
+      for (const sample of wave) sum+=sample*sample
+      if (audio.duration < .5 || !(sum/wave.length > .00001)) throw Error('配音過短或無聲 ' + path)
+      const hash = new Uint8Array(await crypto.subtle.digest('SHA-256',wave)).join()
+      if (seen.has(hash)) throw Error('配音重複 ' + path + ' ' + seen.get(hash))
+      seen.set(hash,path)
+    }
+    return seen.size
+  },[...files.values()])
+  assert.equal(count,Object.values(sayings).flat().length)
+  await page.close()
+  console.log('✔ ' + count + ' 句配音皆能從網站載入、解碼且有不同聲音資料')
 }
 
 async function shot(page,name) {
@@ -72,15 +146,19 @@ const ask = page => button(page,page.viewportSize().width===568 ? '玄機子' : 
 async function solo(classic) {
   const label = classic ? 'classic' : 'seals'
   const page = await visit(classic)
+  assert.equal(requests.get(page).length,0,'封面不預載台詞')
   await enter(page)
-  if (classic) await click(page,'經典暗棋')
   const quote = page.locator('.master-talk .quotation span')
+  await heard(page,await quote.innerText(),1)
+  if (classic) await click(page,'經典暗棋')
   await page.locator('.table[data-variant=' + label + ']').waitFor()
   assert.ok(sayings.open.includes(await quote.innerText()))
   await click(page,'收起對話')
+  const count = requests.get(page).length
   await reloadBoard(page)
   const strip = page.locator('.master-talk')
   assert.equal(await strip.count(),0,'重整不應再問候')
+  assert.equal(requests.get(page).length,count,'重整不應再下載問候')
   await roll([page])
   await page.locator('main .turn').filter({hasText:'你的回合'}).waitFor()
   if (classic) await ask(page).tap()
@@ -91,10 +169,12 @@ async function solo(classic) {
   const before = () => page.locator('main .square').evaluateAll(items=>items.map(el=>el.ariaLabel))
   const board = await before()
   const replies = []
+  const first = await page.evaluate(()=>window.spoken.length)
   for (let i=0; i<3; i++) {
     await answers.nth(i).click()
     const text = await quote.innerText()
     assert.ok([sayings.retort,sayings.challenge,sayings.thanks,sayings.mercy].some(pool=>pool.includes(text)))
+    await heard(page,text,first+i+1)
     replies.push(text)
     if (i===0) await inspect(page,label + '-reply')
     await quote.click()
@@ -105,7 +185,11 @@ async function solo(classic) {
   await inspect(page,label + '-recent')
   await click(strip,'上一句')
   assert.equal(await quote.innerText(),replies[1])
+  assert.equal(await page.evaluate(()=>window.spoken.length),first+3,'翻閱不自動播放')
+  await click(strip,'重播這句')
+  await heard(page,replies[1],first+4)
   await click(strip,'下一句')
+  assert.ok(await page.evaluate(()=>window.spoken.at(-1).stopped),'翻到下一句立即停止重播')
   assert.equal(await quote.innerText(),replies[2])
   if (classic) {
     await page.setViewportSize({width:320,height:568})
@@ -129,17 +213,81 @@ async function solo(classic) {
   await ask(page).click()
   await click(strip,'最近對話')
   assert.equal(await quote.innerText(),replies[2])
-  // Play a real move without closing the log first.
+  // Playing restores the move prompt without cutting off the current voice.
+  await click(strip,'重播這句')
+  await heard(page,replies[2],1)
   await page.locator('main .square:has(.token.back)').first().click()
   await strip.waitFor({state:'hidden'})
+  assert.ok(await page.evaluate(()=>!window.spoken[0].stopped),'落子不截斷台詞')
   await page.locator('main .turn').filter({hasText:'你的回合'}).waitFor()
   await action(page,'認輸')
+  const previous = await page.evaluate(()=>window.spoken.length)
   await click(page,'確認認輸')
   const parting = await page.locator('dialog .parting').innerText()
   assert.ok(sayings.win.some(line=>parting.includes(line)))
+  await heard(page,sayings.win.find(line=>parting.includes(line)),previous+1)
   await shot(page,label + '-end')
   await page.close()
   console.log('✔ ' + label + ' 開局問候、回話三選一、最近對話、觸控、偏好、重整續局與終局')
+}
+
+async function settings() {
+  const page = await visit(false,true)
+  const quote = page.locator('.master-talk .quotation span')
+  const toggle = page.getByRole('switch',{name:'玄機子語音'})
+  const volume = page.getByLabel('語音音量',{exact:true})
+  const preview = button(page,'試聽玄機子')
+  // Select a greeting longer than the old five-second subtitle timeout.
+  await page.evaluate(()=>{ window.random = Math.random; Math.random = () => 0 })
+  await enter(page)
+  await page.evaluate(()=>{ Math.random = window.random })
+  assert.equal(await quote.innerText(),sayings.open[0])
+  await heard(page,sayings.open[0],1)
+  await page.waitForFunction(()=>window.spoken[0].ended)
+  const greeting = await page.evaluate(()=>window.spoken[0])
+  assert.ok(greeting.duration>5 && greeting.elapsed>=greeting.duration-.05 && !greeting.stopped,'長句能播完')
+  await quote.waitFor({state:'hidden'})
+  await action(page,'對局設定')
+  assert.equal(await toggle.getAttribute('aria-checked'),'true','舊版預留的關閉值不應阻擋首次配音')
+  assert.equal(await volume.inputValue(),'70')
+  await volume.fill('0')
+  assert.ok(await preview.isDisabled(),'音量為零時停用試聽')
+  await volume.fill('34')
+  await preview.click()
+  await heard(page,sayings.open[0],2,34)
+  await volume.fill('47')
+  await page.waitForFunction(()=>window.voiceLevel()===47)
+  assert.equal(await page.evaluate(()=>window.spoken.length),2,'調整音量不重播')
+  await toggle.click()
+  assert.ok(await page.evaluate(()=>window.spoken.at(-1).stopped),'關閉語音立即停止試聽')
+  await click(page,'關閉')
+  const count = requests.get(page).length
+  await reloadBoard(page)
+  await action(page,'對局設定')
+  assert.equal(await toggle.getAttribute('aria-checked'),'false','保留玩家主動靜音')
+  assert.equal(await volume.inputValue(),'47')
+  await click(page,'關閉')
+  await ask(page).click()
+  await page.locator('.master-talk .answer').first().click()
+  await quote.waitFor()
+  assert.equal(requests.get(page).length,count,'靜音時保留文字且不抓取配音')
+  assert.equal(await page.evaluate(()=>window.spoken.length),0)
+  await page.close()
+  console.log('✔ 舊版偏好遷移、音樂與音效關閉時獨立試聽、語音音量及靜音保留')
+}
+
+async function silentBrowser() {
+  const page = await visit(false)
+  await page.evaluate(()=>{ window.AudioContext = undefined })
+  await enter(page)
+  const quote = page.locator('.master-talk .quotation span')
+  assert.ok(sayings.open.includes(await quote.innerText()))
+  await quote.click()
+  await page.locator('.master-talk .answer').first().click()
+  assert.ok(sayings.challenge.includes(await quote.innerText()))
+  assert.equal(requests.get(page).length,0)
+  await page.close()
+  console.log('✔ 瀏覽器無法播放音訊時仍能閱讀及回話')
 }
 
 async function online() {
@@ -151,13 +299,19 @@ async function online() {
   }))
   const check = async p=>{
     assert.equal(await p.locator('.sage,.sage-name,.master-talk,.parting').count(),0)
+    assert.equal(requests.get(p).length,0,'真人對戰不載入玄機子配音')
+    assert.equal(await p.evaluate(()=>window.spoken.length),0)
     await button(p,'聊天').waitFor()
   }
   await Promise.all(pages.map(check))
   await roll(pages)
   await Promise.all(pages.map(check))
+  await action(pages[0],'對局設定')
+  assert.equal(await button(pages[0],'試聽玄機子').count(),0,'真人對戰不提供試聽')
+  await click(pages[0],'關閉')
+  await check(pages[0])
   await Promise.all(pages.map(p=>p.close()))
-  console.log('✔ 本機雙人擲骰與行棋只顯示真人聊天')
+  console.log('✔ 本機雙人擲骰與行棋只顯示真人聊天，不載入配音或提供試聽')
 }
 
 const server = !process.env.URL && spawn(process.execPath,['server/index.ts'],{
@@ -167,9 +321,12 @@ try {
   if (server) await Promise.race([once(server.stdout,'data'),once(server,'exit').then(()=>{throw Error('伺服器啟動失敗')})])
   const executablePath = process.env.CHROMIUM_PATH || ['/usr/bin/chromium','/usr/bin/google-chrome'].find(existsSync)
   browser = await chromium.launch({executablePath})
+  await settings()
+  await silentBrowser()
   await solo(false)
   await solo(true)
   await online()
+  await recordings()
   assert.deepEqual(errors,[])
 } finally {
   await browser?.close()

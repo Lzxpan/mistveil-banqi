@@ -242,17 +242,39 @@ try {
   // Narration has its own switch even when effects and the music are both off.
   await page.evaluate(() => {
     window.audio.setAudio(false, false)
-    window.audio.playVoice('/speech.wav', .55)
+    window.audio.playVoice('/speech.wav', .55, seconds => { window.spokenDuration = seconds })
   })
-  await page.waitForFunction(() => Math.abs(window.buses[2].gain.value - .55) < .001 &&
+  await page.waitForFunction(() => window.spokenDuration === 1 && Math.abs(window.buses[2].gain.value - .55) < .001 &&
     window.buses[2].context.state === 'running')
+  // An older decode can finish after a different line has already begun.
+  // Hold its completion (not the fetch) to exercise the race beyond AbortController.
+  await page.evaluate(() => {
+    const ctx = window.buses[2].context
+    const decode = ctx.decodeAudioData
+    ctx.decodeAudioData = async function (...args) {
+      ctx.decodeAudioData = decode
+      const buffer = await decode.apply(this, args)
+      await new Promise(resolve => { window.releaseOld = resolve })
+      return buffer
+    }
+    window.beforeSwitch = window.voices.length
+    window.started = []
+    window.audio.playVoice('/speech.wav?old', .25, () => window.started.push('old'))
+  })
+  await page.waitForFunction(() => !!window.releaseOld)
+  await page.evaluate(() => window.audio.playVoice('/speech.wav?new', .85, () => window.started.push('new')))
+  await page.waitForFunction(() => window.started.includes('new'))
+  await page.evaluate(() => window.releaseOld())
+  assert.deepEqual(await page.evaluate(() => window.started), ['new'])
+  assert.equal(await page.evaluate(() => window.voices.length - window.beforeSwitch), 1)
+  await page.waitForFunction(() => Math.abs(window.buses[2].gain.value - .85) < .001)
   await page.evaluate(() => {
     Object.defineProperty(document, 'hidden', { value: true, configurable: true })
     document.dispatchEvent(new Event('visibilitychange'))
   })
   await page.waitForFunction(() => window.buses[2].context.state === 'suspended')
   assert.deepEqual(errors, [])
-  console.log('✔ 雙倍拍速、主題與變奏、循環、十聲部、切曲、獨立音量、語音降低配樂 6 dB、解碼失敗與背景暫停')
+  console.log('✔ 雙倍拍速、主題與變奏、循環、十聲部、切曲、獨立音量、語音降低配樂 6 dB、解碼失敗、搶播防護與背景暫停')
 } finally {
   await browser.close()
 }

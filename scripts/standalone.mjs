@@ -2,8 +2,9 @@
 // The authoritative multiplayer server remains part of the full package.
 import { readFileSync, writeFileSync } from 'node:fs'
 import { extname } from 'node:path'
+import { sayings } from '../src/game/sayings.ts'
 const text = name => readFileSync(name, 'utf8')
-const mime = { '.js':'text/javascript', '.svg':'image/svg+xml', '.webp':'image/webp', '.woff':'font/woff' }
+const mime = { '.js':'text/javascript', '.svg':'image/svg+xml', '.webp':'image/webp', '.woff':'font/woff', '.mp3':'audio/mpeg' }
 function embed(path) {
   return 'data:' + mime[extname(path)] + ';base64,' + readFileSync('dist' + path).toString('base64')
 }
@@ -25,10 +26,15 @@ const script = text('dist' + js[1])
   .replaceAll('</script', '<\\/script')
 if (!script.includes('data:text/javascript;base64,')) throw new Error('AI worker not found')
 
+// Store non-executable data blocks so the game can read one line at a time offline.
+const voices = Object.entries(sayings).flatMap(([cue, lines]) => lines.map((_, index) => {
+  const key = cue + index
+  return `<script type="audio/mpeg" id="voice-${key}">${embed('/voice/a3/' + key + '.mp3')}</script>`
+})).join('')
 const notices = text('dist/THIRD_PARTY.txt') + '\n' + text('dist/fonts/wenkai-LICENSE.txt')
 html = html.replace(/<link rel="preload"[^>]+>/g, '')
   .replace('/mark.svg', embed)
   .replace(js[0], () => '<script type="module">' + script + '</script>')
   .replace(css[0], () => '<style>:root{' + images + '}' + styles + '</style>')
-  .replace('</body>', () => '<script type="text/plain" id="licenses">' + notices + '</script></body>')
+  .replace('</body>', () => voices + '<script type="text/plain" id="licenses">' + notices + '</script></body>')
 writeFileSync('MistBanqi.html', html)

@@ -1,13 +1,15 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { ChevronLeft, ChevronRight, MessageCircle, History, X } from 'lucide-react'
+import { ChevronLeft, ChevronRight, MessageCircle, History, Volume2, X } from 'lucide-react'
 import { advance, newConversation, repliesFor, responses, say, type Conversation, type Frequency, type Remark, type Reply } from '../game/conversation.ts'
 import { sayings } from '../game/sayings.ts'
 import type { Game } from '../game/rules.ts'
 import { playVoice, stopVoice } from '../audio.ts'
 
-// Only approved recordings go in this map. No system TTS or remote synthesizer.
-const recordings: Readonly<Record<string, string>> = {}
-export const hasVoice = Object.keys(recordings).length > 0
+// Standalone embeds each clip separately. On Pages, request just the spoken line.
+export function voiceUrl({ cue, index }: Remark) {
+  const key = cue + index
+  return document.getElementById('voice-' + key)?.textContent || import.meta.env.BASE_URL + 'voice/a3/' + key + '.mp3'
+}
 export const quote = ({cue,index}: Remark) => sayings[cue][index]
 type Prefs = { dialogue: boolean, frequency: Frequency, voice: boolean, voiceLevel: number }
 const shortReply = { retort: '別得意', thanks: '好棋！', challenge: '接招吧', mercy: '讓我吧' }
@@ -16,7 +18,7 @@ function readLogs(): Conversation[] {
   try {
     const logs = JSON.parse(sessionStorage.getItem(storageKey) || '[]')
     return Array.isArray(logs) ? logs.filter(l => l && Array.isArray(l.seen) && Array.isArray(l.recent)
-      && l.recent.every((r: Remark) => r && Object.hasOwn(sayings, r.cue) && typeof quote(r) === 'string')) : []
+      && l.recent.every((r: Remark) => r && Object.hasOwn(sayings, r.cue) && Number.isInteger(r.index) && typeof quote(r) === 'string')) : []
   } catch { return [] }
 }
 function storeLog(log: Conversation) {
@@ -31,22 +33,35 @@ export function useMaster(id: string, game: Game, opening: boolean, enabled: boo
   const [latest, setLatest] = useState<Remark>()
   const [offset, setOffset] = useState(0)
   const timer = useRef(0)
-  const close = useCallback(() => {
+  // Moving needs the board prompt back, but let the spoken line finish.
+  const hide = useCallback(() => {
     window.clearTimeout(timer.current)
-    stopVoice()
     setView('closed')
   }, [])
+  const close = useCallback(() => {
+    stopVoice()
+    hide()
+  }, [hide])
   const show = useCallback((line: Remark) => {
-    window.clearTimeout(timer.current)
     setLatest(line)
     setView('line')
-    const url = recordings[line.cue + line.index]
-    if (url && prefs.voice) playVoice(url, prefs.voiceLevel / 100)
-    timer.current = window.setTimeout(close, 5000)
-  }, [close, prefs.voice, prefs.voiceLevel])
+    // Keep the subtitle visible through the last syllable, including fetch time.
+    // Hiding it automatically never cuts off the voice.
+    const minimum = performance.now() + 5000
+    const hideAfter = (ms: number) => {
+      window.clearTimeout(timer.current)
+      timer.current = window.setTimeout(() => setView('closed'), ms)
+    }
+    hideAfter(5000)
+    if (prefs.voice && prefs.voiceLevel > 0) playVoice(voiceUrl(line), prefs.voiceLevel / 100,
+      seconds => hideAfter(Math.max(minimum - performance.now(), seconds * 1000 + 300)))
+  }, [prefs.voice, prefs.voiceLevel])
 
   useEffect(() => {
-    if (!enabled || !prefs.dialogue) { close(); return }
+    if (!enabled || !prefs.dialogue) close()
+  }, [enabled, prefs.dialogue, close])
+  useEffect(() => {
+    if (!enabled || !prefs.dialogue) return
     if (memo.current?.id !== id) {
       close()
       const previous = readLogs().find(l => l.id === id)
@@ -69,14 +84,14 @@ export function useMaster(id: string, game: Game, opening: boolean, enabled: boo
     if (line && !document.hidden) show(line)
   }, [id, game, opening, enabled, prefs.dialogue, prefs.frequency, close, show])
   useEffect(() => {
-    const hide = () => { if (document.hidden) close() }
+    const onVisibilityChange = () => { if (document.hidden) close() }
     const esc = (e: KeyboardEvent) => {
       if (e.key === 'Escape' && view !== 'closed') { e.preventDefault(); close() }
     }
-    document.addEventListener('visibilitychange', hide)
+    document.addEventListener('visibilitychange', onVisibilityChange)
     document.addEventListener('keydown', esc)
     return () => {
-      document.removeEventListener('visibilitychange', hide)
+      document.removeEventListener('visibilitychange', onVisibilityChange)
       document.removeEventListener('keydown', esc)
     }
   }, [close, view])
@@ -84,7 +99,13 @@ export function useMaster(id: string, game: Game, opening: boolean, enabled: boo
   const log = memo.current
   const choose = () => {
     window.clearTimeout(timer.current)
+    stopVoice()
     setView('choices')
+  }
+  const browse = (index: number) => {
+    stopVoice()
+    setOffset(index)
+    setView('log')
   }
   const answer = (key: Reply) => {
     if (!log || log.id !== id) return
@@ -99,15 +120,19 @@ export function useMaster(id: string, game: Game, opening: boolean, enabled: boo
       {repliesFor(latest?.cue).map(key => <button key={key} className="answer" aria-label={responses[key]} title={responses[key]} onClick={() => answer(key)}>
         <span>{responses[key]}</span><b>{shortReply[key]}</b>
       </button>)}
-      <button className="history" disabled={!recent.length} aria-label="最近對話" onClick={() => { setOffset(0); setView('log') }}><History/></button>
+      <button className="history" disabled={!recent.length} aria-label="最近對話" onClick={() => browse(0)}><History/></button>
     </> : current && <>
-      {view === 'log' && <button disabled={offset >= recent.length-1} aria-label="上一句" onClick={() => setOffset(offset+1)}><ChevronLeft/></button>}
+      {view === 'log' && <button disabled={offset >= recent.length-1} aria-label="上一句" onClick={() => browse(offset+1)}><ChevronLeft/></button>}
       <button className="quotation" onClick={choose} title="點一下回話">
         <MessageCircle/><span aria-live="polite">{quote(current)}</span>
       </button>
-      {view === 'log' && <button disabled={!offset} aria-label="下一句" onClick={() => setOffset(offset-1)}><ChevronRight/></button>}
+      {view === 'log' && <>
+        <button disabled={!offset} aria-label="下一句" onClick={() => browse(offset-1)}><ChevronRight/></button>
+        {prefs.voice && prefs.voiceLevel > 0 && <button className="replay-voice" aria-label="重播這句" title="重播這句"
+          onClick={() => playVoice(voiceUrl(current), prefs.voiceLevel / 100)}><Volume2/></button>}
+      </>}
     </>}
     <button className="end-talk" aria-label="收起對話" onClick={close}><X/></button>
   </aside>
-  return { strip, choose, close, latest: prefs.dialogue && log?.id === id ? latest : undefined }
+  return { strip, choose, hide, close, latest: prefs.dialogue && log?.id === id ? latest : undefined }
 }

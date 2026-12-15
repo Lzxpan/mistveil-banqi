@@ -122,12 +122,20 @@ function createEngine(ctx: AudioContext) {
     sync()
   }
 
+  function setVoiceVolume(volume: number) {
+    if (!pending && !speaking) return
+    if (!Number.isFinite(volume) || volume <= 0) return stopVoice()
+    speech.gain.setTargetAtTime(Math.min(1, volume), ctx.currentTime, .009)
+  }
+
   // Dialogue stays independent of effects. Only lower the score after the clip
   // is decoded. A late fetch/decode cannot replace a newer line or resume after hiding.
-  async function playVoice(url: string, volume: number) {
+  async function playVoice(url: string, volume: number, onStart?: (seconds: number) => void) {
     cancelVoice()
     if (document.hidden || !url || !Number.isFinite(volume) || volume <= 0) return sync()
     const request = pending = new AbortController()
+    speech.gain.cancelScheduledValues(ctx.currentTime)
+    speech.gain.value = Math.min(1, volume)
     sync()
     const timeout = window.setTimeout(() => {
       if (pending === request) stopVoice()
@@ -140,7 +148,6 @@ function createEngine(ctx: AudioContext) {
       const source = ctx.createBufferSource()
       source.buffer = buffer
       source.connect(speech)
-      speech.gain.value = Math.min(1, volume)
       source.onended = () => {
         source.disconnect()
         if (speaking === source) {
@@ -150,6 +157,7 @@ function createEngine(ctx: AudioContext) {
       }
       source.start(ctx.currentTime + .04)
       speaking = source
+      onStart?.(buffer.duration)
     } catch {
       // The text remains available even if the file is missing or unsupported.
     } finally {
@@ -165,7 +173,7 @@ function createEngine(ctx: AudioContext) {
     const now = ctx.currentTime
     const enableFx = effects && !document.hidden
     const enableMusic = music && !document.hidden
-    if (document.hidden || (playing && playing !== track)) cancelVoice()
+    if (document.hidden) cancelVoice()
     const pause = !enableFx && !enableMusic && !pending && !speaking
     if (playing && (!enableMusic || playing !== track)) {
       window.clearTimeout(timer)
@@ -253,7 +261,7 @@ function createEngine(ctx: AudioContext) {
   }
 
   document.addEventListener('visibilitychange', sync)
-  return { ctx, play, sync, playVoice, stopVoice }
+  return { ctx, play, sync, playVoice, setVoiceVolume, stopVoice }
 }
 
 let engine: ReturnType<typeof createEngine> | undefined
@@ -289,8 +297,12 @@ export function playSound(cue: Cue): void {
 }
 
 /** Volume is linear from 0 to 1. The caller owns the dialogue preference. */
-export function playVoice(url: string, volume: number): void {
-  void engine?.playVoice(url, volume)
+export function playVoice(url: string, volume: number, onStart?: (seconds: number) => void): void {
+  void engine?.playVoice(url, volume, onStart)
+}
+
+export function setVoiceVolume(volume: number): void {
+  engine?.setVoiceVolume(volume)
 }
 
 export function stopVoice(): void {

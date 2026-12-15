@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
-import { Check, ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight, Copy, Link2, LoaderCircle, Swords, Users, X } from 'lucide-react'
+import { Check, ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight, Copy, Link2, LoaderCircle, Swords, Users, Volume2, X } from 'lucide-react'
 import { glyph, PATHS, RANKS, type Game, type Result, type Seat, type Side, type Skill, type Variant } from '../game/rules.ts'
 import { formatMove, opposite, position, replay, skillIds, spells, useSaved, levels } from '../game/table.ts'
 import type { Stats } from '../game/storage.ts'
@@ -7,10 +7,10 @@ import type { DiceState } from '../protocol.ts'
 import { DiceSummary } from './Dice.tsx'
 import { type useRoom } from '../useRoom.ts'
 import type { Frequency } from '../game/conversation.ts'
-import { hasVoice } from './Master.tsx'
+import { voiceUrl } from './Master.tsx'
 import type { Quality } from './JadeLayer.tsx'
 import { Board, Jewel } from './Board.tsx'
-import { tracks, type Track } from '../audio.ts'
+import { playVoice, setVoiceVolume, stopVoice, tracks, type Track } from '../audio.ts'
 import { VariantPicker, variants } from './Variants.tsx'
 import { SearchStatus } from './Online.tsx'
 
@@ -116,13 +116,16 @@ export function Rules({ variant }: { variant: Variant }) {
 
 export const defaults = {
   sound: true, music: true, hints: true, motion: !window.matchMedia('(prefers-reduced-motion: reduce)').matches,
-  quality: 'auto' as Quality, dialogue: true, frequency: 'normal' as Frequency, voice: hasVoice, voiceLevel: 70,
+  quality: 'auto' as Quality, dialogue: true, frequency: 'normal' as Frequency, voice: true, voiceConfigured: true, voiceLevel: 70,
   track: 'bamboo' as Track, sfxLevel: 80, musicLevel: 50,
 }
-export function Settings({ prefs, update, stats, classicStats, variant }: {
-  prefs: typeof defaults, update: (s: typeof defaults) => void, stats: Stats, classicStats: Stats, variant: Variant,
+export function Settings({ prefs, update, stats, classicStats, variant, online }: {
+  prefs: typeof defaults, update: (s: typeof defaults) => void, stats: Stats, classicStats: Stats, variant: Variant, online: boolean,
 }) {
   const [group, setGroup] = useState(variant)
+  const previewLevel = !online && prefs.dialogue && prefs.voice ? prefs.voiceLevel / 100 : 0
+  useEffect(() => setVoiceVolume(previewLevel), [previewLevel])
+  useEffect(() => stopVoice, [])
   const labels = { sound: '對局音效', music: '背景配樂', hints: '標示可走位置', motion: '動態效果', dialogue: '玄機子對話', voice: '玄機子語音' }
   const toggle = (key: keyof typeof labels) =>
     <button className="option" role="switch" aria-checked={prefs[key]} onClick={() => update({ ...prefs, [key]: !prefs[key] })}>
@@ -165,7 +168,12 @@ export function Settings({ prefs, update, stats, classicStats, variant }: {
           </select>
         </label>
         <p className="ensemble">電腦對戰時，點玄機子的頭像或名字就能接話。</p>
-        {hasVoice && <>{toggle('voice')}{volume('voiceLevel', '語音音量')}</>}
+        <div className="voice-setting">
+          {toggle('voice')}
+          {!online && <button className="voice-sample" aria-label="試聽玄機子" disabled={!previewLevel}
+            onClick={() => playVoice(voiceUrl({ cue: 'open', index: 0 }), previewLevel)}><Volume2/>試聽</button>}
+        </div>
+        {volume('voiceLevel', '語音音量')}
       </>}
       <h3>本機戰績</h3>
       <VariantPicker value={group} change={setGroup} label="戰績玩法"/>

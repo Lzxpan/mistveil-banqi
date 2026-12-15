@@ -9,6 +9,11 @@
 .thinking::before { animation:sage-light 1.4s ease-in-out alternate infinite }
 @keyframes sage-light { to { box-shadow:0 0 12px #ffe0a0; border-color:#fff6bc } }
 .parting { margin:14px 0; color:#c2efe6; font:600 16px/1.65 var(--serif) }
+.voice-setting { display:flex; align-items:center; gap:12px; border-bottom:1px solid #e4daaf38 }
+.voice-setting .option { flex:1; border-bottom:0 }
+.voice-sample { min-height:44px; padding-inline:6px; gap:5px; color:var(--aqua); font-size:14px }
+.voice-sample:disabled { opacity:.45 }
+.voice-sample:not(:disabled):hover { color:var(--paper) }
 
 .master-talk {
   display:flex; gap:2px; align-items:center; justify-content:center;
@@ -27,6 +32,7 @@
 .master-talk button:disabled { opacity:.35 }
 .master-talk button:not(:disabled):hover { color:white; background:#fff1 }
 .master-talk .end-talk,.master-talk .history { color:#f5d99c }
+.master-talk .replay-voice { color:var(--aqua) }
 .master-talk .answer+.answer { border-left:1px solid #b6dcbe42 }
 .status:has(.master-talk) .prompt { display:none }
 

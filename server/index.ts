@@ -14,6 +14,7 @@ const media: Record<string, string> = {
   '.html': 'text/html; charset=utf-8', '.css': 'text/css; charset=utf-8',
   '.js': 'text/javascript; charset=utf-8', '.webp': 'image/webp', '.png': 'image/png',
   '.svg': 'image/svg+xml', '.woff': 'font/woff', '.txt': 'text/plain; charset=utf-8',
+  '.mp3': 'audio/mpeg',
 }
 const server = createServer()
 const wss = new WebSocketServer({ noServer: true, maxPayload: 4096, perMessageDeflate: false })

@@ -58,7 +58,13 @@ export default function App() {
   const { room, send, leave, reconnecting, connecting, clockOffset } = net
   const [home, setHome] = useState(() => !invitation && !connecting && !tabFlag('entered'))
   const [savedPrefs, setPrefs] = useSaved('preferences', defaults)
-  const prefs = useMemo(() => ({ ...defaults, ...savedPrefs }), [savedPrefs])
+  // Before A3 there was no switch, but the app still saved voice=false.
+  const prefs = useMemo(() => ({
+    ...defaults, ...savedPrefs,
+    voice: savedPrefs.voiceConfigured ? savedPrefs.voice : defaults.voice,
+    voiceConfigured: true,
+  }), [savedPrefs])
+  useEffect(() => { if (!savedPrefs.voiceConfigured) setPrefs(prefs) }, [savedPrefs.voiceConfigured, prefs, setPrefs])
   const [inspection, inspect] = useState<number | null>(null)
   const [explained, explain] = useState<Skill>('double')
   const [panel, setPanel] = useState<Panel | null>(invitation || connecting ? 'lobby' : null)
@@ -392,6 +398,7 @@ export default function App() {
         send({ type: 'draw' })
       }}><Handshake/>{room!.drawOffer === seat ? '已提和' : '提和'}</button> :
         <button disabled={!localReady || !history.some(move => move.seat === 0)} onClick={() => {
+          master.close()
           cpu.undo()
           cancel()
           setPanel(null)
@@ -437,7 +444,7 @@ export default function App() {
         ? <Opening key={room.code + room.round} net={{ ...net, room }} chat={chatButton} exit={leave}/>
         : <Lobby net={net} invite={invitation} initial={variant}/>
       case 'rules': return <Rules variant={variant}/>
-      case 'prefs': return <Settings prefs={prefs} update={setPrefs} stats={cpu.stats} classicStats={cpu.classicStats} variant={variant}/>
+      case 'prefs': return <Settings prefs={prefs} update={setPrefs} stats={cpu.stats} classicStats={cpu.classicStats} variant={variant} online={!!room || connecting}/>
       case 'skillInfo': return <div className="skill-help"><SpellIcon skill={explained}/><div>
         <b>{spells[explained].title} · {game.used[rival].includes(explained) ? '已用' : '未用'}</b>
         <p>{spells[explained].info}</p>每局限用一次。
@@ -530,7 +537,7 @@ export default function App() {
         </div>
         {showThreats && <ThreatList game={game} lines={lines} selected={lines[inspection]}
           choose={line => inspect(lines.indexOf(line))}/>}
-        <Board key={id} game={game} quality={prefs.quality} motion={prefs.motion} threat={showThreats ? lines[inspection] : undefined} onPreview={() => inspect(null)} chosen={chosen} options={prefs.hints || skill ? options : []} sources={sources} onCell={myTurn ? at => { master.close(); clickCell(at) } : undefined}>
+        <Board key={id} game={game} quality={prefs.quality} motion={prefs.motion} threat={showThreats ? lines[inspection] : undefined} onPreview={() => inspect(null)} chosen={chosen} options={prefs.hints || skill ? options : []} sources={sources} onCell={myTurn ? at => { master.hide(); clickCell(at) } : undefined}>
           {opening && dice && <DiceStage key={id} dice={dice} seat={seat} online={throwing}
             motion={prefs.motion} offset={throwing ? clockOffset : 0}
             blocked={throwing && (reconnecting || !opponent?.online)}
@@ -545,7 +552,7 @@ export default function App() {
             <b>經典暗棋</b><span>第 {history.length + (result ? 0 : 1)} 手</span>
           </div> : <div className="spells">{skillIds.map(s => {
             const used = game.used[seat].includes(s)
-            return <button className={'spell ' + s} key={s} onClick={() => { master.close(); toggleSkill(s) }}
+            return <button className={'spell ' + s} key={s} onClick={() => { master.hide(); toggleSkill(s) }}
               aria-pressed={s === skill} disabled={used || !myTurn} onPointerEnter={() => setHint(s)} onPointerLeave={() => setHint(null)}>
               <SpellIcon skill={s}/><span><b>{spells[s].title}</b><small>{used ? '已施展' : skill === s ? '點擊取消' : spells[s].sub}</small></span>
             </button>
