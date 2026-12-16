@@ -4,7 +4,7 @@ import { spawn } from 'node:child_process'
 import { once } from 'node:events'
 import { existsSync } from 'node:fs'
 import { chromium } from 'playwright-core'
-import { action, click, enter } from './navigation.mjs'
+import { action, click, enter, turnLandscape } from './navigation.mjs'
 
 const port = process.env.TEST_PORT || '3532'
 const server = spawn(process.execPath, ['server/index.ts'], { env: { ...process.env, PORT:port } })
@@ -12,12 +12,12 @@ const errors = []
 let browser
 
 async function start(disabled = false) {
-  const page = await browser.newPage({viewport:{ width:844, height:390 }, hasTouch:true})
+  const page = await browser.newPage({viewport:{ width:844, height:390 }, hasTouch:true, isMobile:true})
   page.setDefaultTimeout(15000)
   page.on('pageerror', e=>errors.push(e.message))
   page.on('console', m=>{ if (m.type() === 'error') errors.push(m.text()) })
   await page.addInitScript(disabled=>{
-    localStorage.setItem('mist-preferences', JSON.stringify({quality:'high', dialogue:false}))
+    localStorage.setItem('mist-preferences', JSON.stringify({quality:'high', dialogue:false, autoFullscreen:false}))
     if (disabled) {
       const context = HTMLCanvasElement.prototype.getContext
       HTMLCanvasElement.prototype.getContext = function(type, ...args) {
@@ -26,10 +26,10 @@ async function start(disabled = false) {
     } else {
       const gl = WebGL2RenderingContext.prototype
       const draw = gl.drawElementsInstanced
-      window.frames3D = 0
+      window.jadeDrawSizes = []
       gl.drawElementsInstanced = function(...args) {
         // The shadow pass uses a six-index plane. Count only lathed counters.
-        if (args[1] > 100 && args[4] === 32) window.frames3D++
+        if (args[1] > 100) window.jadeDrawSizes.push(args[4])
         return draw.apply(this,args)
       }
     }
@@ -67,7 +67,7 @@ try {
   browser = await chromium.launch({ executablePath, args:['--enable-unsafe-swiftshader'] })
   const p = await start()
   await visible(p,'high')
-  await p.waitForFunction(()=>window.frames3D > 0)
+  await p.waitForFunction(()=>window.jadeDrawSizes.includes(32))
   await change(p,'low')
   await visible(p,'low')
   await change(p,'standard')
@@ -86,15 +86,25 @@ try {
     return r.width >= 72 && el.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2))
   })))
   await p.waitForTimeout(650)
-  const before = await p.evaluate(()=>window.frames3D)
+  const draws = () => p.evaluate(()=>window.jadeDrawSizes.length)
+  const before = await draws()
   await p.locator('main .square:not(.open)').first().tap()
-  await p.waitForFunction(before=>window.frames3D > before+1,before)
+  await p.waitForFunction(before=>window.jadeDrawSizes.length > before+1,before)
+  assert.ok(await p.evaluate(before=>window.jadeDrawSizes.slice(before).some(n=>n>0 && n<32),before),
+    '翻面時只重繪受影響的棋子')
   await p.locator('.turn').filter({hasText:'你的回合'}).waitFor()
+  await p.waitForTimeout(950)
+  const idle = await draws()
+  await p.waitForTimeout(280)
+  assert.equal(await draws(), idle, '閒置棋盤不重繪')
   const state = () => squares.evaluateAll(items=>items.map(el=>el.ariaLabel))
   const after = await state()
+  const layer = await p.locator('.jade-layer').elementHandle()
   await p.setViewportSize({width:390,height:844})
-  await p.waitForFunction(()=>document.querySelector('.jade-layer').width < 650)
+  await turnLandscape(p)
+  assert.ok(await layer.evaluate(c=>c === document.querySelector('.jade-layer')), '旋轉保留同一個 3D 棋盤')
   await visible(p,'standard')
+  assert.deepEqual(await state(),after)
   await p.locator('.jade-layer').evaluate(c=>c.getContext('webgl2').getExtension('WEBGL_lose_context').loseContext())
   await visible(p,'low')
   assert.deepEqual(await state(),after)

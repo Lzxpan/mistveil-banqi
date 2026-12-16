@@ -58,6 +58,7 @@ function createEngine(ctx: AudioContext) {
   speech.connect(ctx.destination)
   let pending: AbortController | undefined
   let speaking: AudioBufferSourceNode | undefined
+  const clips = new Map<string, AudioBuffer>()
   const buffers = new Map<Voice, AudioBuffer>()
   const active = new Set<AudioBufferSourceNode>()
 
@@ -80,11 +81,28 @@ function createEngine(ctx: AudioContext) {
   }
 
   let band: ReturnType<typeof ensemble> | undefined
+  let warming: number | undefined
+  let prepared = false
   let playing: Track | undefined
   let timer: number | undefined
   let start = 0
   let index = 0
   let paused = false
+
+  // Unlock the context inside the gesture, but yield between the room
+  // response and each sample. Start the score clock only once all parts
+  // are ready, so a slower device cannot skip notes in the opening bar.
+  function prepareMusic() {
+    warming = undefined
+    if (!music || document.hidden) return
+    if (!band) band = ensemble(ctx, ambience)
+    else if (band.prepareNext()) {
+      prepared = true
+      sync()
+      return
+    }
+    warming = window.setTimeout(prepareMusic, 0)
+  }
 
   // Only queue a short window, so polyphony and memory stay bounded on phones.
   // The audio clock, not wall time, determines the position within each loop.
@@ -141,10 +159,20 @@ function createEngine(ctx: AudioContext) {
       if (pending === request) stopVoice()
     }, 3000)
     try {
-      const response = await fetch(url, { signal: request.signal })
-      if (!response.ok) return
-      const buffer = await ctx.decodeAudioData(await response.arrayBuffer())
-      if (pending !== request || document.hidden) return
+      let buffer = clips.get(url)
+      if (!buffer) {
+        const response = await fetch(url, { signal: request.signal })
+        if (!response.ok || pending !== request) return
+        const bytes = await response.arrayBuffer()
+        if (pending !== request) return
+        buffer = await ctx.decodeAudioData(bytes)
+        if (pending !== request || document.hidden) return
+      }
+      // Replays touch the most recent end. Never retain a cancelled decode,
+      // or preload the remaining voices in the standalone edition.
+      clips.delete(url)
+      clips.set(url, buffer)
+      if (clips.size > 6) clips.delete(clips.keys().next().value!)
       const source = ctx.createBufferSource()
       source.buffer = buffer
       source.connect(speech)
@@ -180,8 +208,12 @@ function createEngine(ctx: AudioContext) {
       band?.stop(pause)
       playing = undefined
     }
-    if (enableMusic && !playing) {
-      band ??= ensemble(ctx, ambience)
+    if (!enableMusic && warming != null) {
+      window.clearTimeout(warming)
+      warming = undefined
+    }
+    if (enableMusic && !prepared) warming ??= window.setTimeout(prepareMusic, 0)
+    if (enableMusic && prepared && !playing) {
       playing = track
       index = 0
       start = ctx.currentTime + .075

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { applyAction, createMatch, glyph, legalActions, nextSeal, PATHS, type Action, type Game, type Match, type MoveRecord, type Piece, type Seat, type Skill, type Variant } from './rules.ts'
 import type { Difficulty } from './ai.ts'
+import type { SearchRequest, SearchResult } from './worker.ts'
 import { diceLeader, endOfRoll, rollAgainstComputer } from './dice.ts'
 import {
   CHANNEL, asPractice, beforeFirstRoll, blankStats, freshGame, getPractice, progress, sameVersion,
@@ -73,6 +74,50 @@ export function replay(game: Game, ply: number): Match {
   }
   match.deck.push(...draws.reverse())
   return game.history.slice(0, ply).reduce((prev, record) => applyAction(prev, record.action), match)
+}
+
+// Reuse the compiled engine between turns. A search is synchronous inside
+// the worker, so stopping an unfinished search requires terminating it.
+export function createComputerSearch() {
+  let worker: Worker | undefined
+  let id = 0
+  let pending: ((action?: Action) => void) | undefined
+  function stop() {
+    pending = undefined
+    worker?.terminate()
+    worker = undefined
+  }
+  function fail() {
+    const reply = pending
+    stop()
+    reply?.()
+  }
+  function prepare() {
+    if (worker) return
+    try {
+      const engine = new Worker(new URL('./worker.ts', import.meta.url), { type: 'module' })
+      worker = engine
+      engine.onmessage = ({ data }: MessageEvent<SearchResult>) => {
+        if (engine !== worker || data.id !== id) return
+        const reply = pending
+        pending = undefined
+        reply?.(data.action)
+      }
+      engine.onerror = engine.onmessageerror = () => { if (engine === worker) fail() }
+    } catch { stop() }
+  }
+  function search(game: Game, level: Difficulty, reply: (action?: Action) => void) {
+    if (pending) stop()
+    prepare()
+    const request = ++id
+    pending = reply
+    try {
+      if (!worker) fail()
+      else worker.postMessage({ id: request, game, level } satisfies SearchRequest)
+    } catch { fail() }
+    return () => { if (request === id && pending) stop() }
+  }
+  return { prepare, search, stop }
 }
 
 type SoloView = {
@@ -296,30 +341,28 @@ export function useComputer(enabled: boolean) {
     void commit(local, () => freshGame(nextLevel, variant))
   }
 
+  const [engine] = useState(createComputerSearch)
+  const canPrepare = enabled && ready && !conflict && !game.result
+  useEffect(() => {
+    if (canPrepare) engine.prepare()
+    return engine.stop
+  }, [engine, canPrepare])
   useEffect(() => {
     if (opening || !playing || game.turn !== 1 || game.result) return
-    let done = false
-    const fallback = () => legalActions(game)[0]
-    let worker: Worker | undefined
-    let timer = 0
     const earliest = performance.now() + 1050
-    function receive(action: Action) {
-      if (done) return
-      done = true
+    let timer = window.setTimeout(() => {
+      engine.stop()
+      receive()
+    }, 7000)
+    function receive(action = legalActions(game)[0]) {
       window.clearTimeout(timer)
       timer = window.setTimeout(() => {
         if (active.current) void commit(local, current => ({ ...current, match: applyAction(current.match, action) }))
       }, Math.max(0, earliest - performance.now()))
     }
-    try {
-      worker = new Worker(new URL('./worker.ts', import.meta.url), { type: 'module' })
-      worker.onmessage = e => receive(e.data)
-      worker.onerror = () => receive(fallback())
-      worker.postMessage({ game, level })
-      timer = window.setTimeout(() => receive(fallback()), 7000)
-    } catch { receive(fallback()) }
-    return () => { done = true; worker?.terminate(); window.clearTimeout(timer) }
-  }, [local, game, playing, level, opening, commit])
+    const cancel = engine.search(game, level, receive)
+    return () => { cancel(); window.clearTimeout(timer) }
+  }, [local, game, playing, level, opening, commit, engine])
 
   return {
     game, id: local.id, dice, opening, level, nextLevel, legacy: local.legacy,

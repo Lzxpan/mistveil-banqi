@@ -5,7 +5,7 @@ import { once } from 'node:events'
 import { existsSync } from 'node:fs'
 import { chromium } from 'playwright-core'
 import { sayings } from '../src/game/sayings.ts'
-import { action, button, click, enter, reloadBoard } from './navigation.mjs'
+import { action, button, click, enter, reloadBoard, turnLandscape } from './navigation.mjs'
 
 const port = process.env.TEST_PORT || 3531
 const root = process.env.URL || 'http://127.0.0.1:' + port
@@ -37,13 +37,15 @@ async function visit(mobile,legacy = false) {
     const buses = []
     const connect = AudioNode.prototype.connect
     const spoken = window.spoken = []
+    const firstUse = new WeakMap()
     AudioNode.prototype.connect = function(to,...args) {
       if (to instanceof AudioDestinationNode) buses.push(this)
       if (this instanceof AudioBufferSourceNode && to === buses[2]) {
         const start = this.start
         const stop = this.stop
         this.start = function(when,...args) {
-          const entry = {duration:this.buffer.duration,ended:false,stopped:false}
+          if (!firstUse.has(this.buffer)) firstUse.set(this.buffer,spoken.length+1)
+          const entry = {duration:this.buffer.duration,ended:false,stopped:false,first:firstUse.get(this.buffer)}
           this.stop = function(...args) {
             entry.stopped = true
             return stop.apply(this,args)
@@ -66,12 +68,13 @@ async function visit(mobile,legacy = false) {
   return page
 }
 
-async function heard(page,line,count,level=70) {
+async function heard(page,line,count,level=70,reusedFrom=count) {
   await page.waitForFunction(([n,gain])=>window.spoken.length>=n && window.voiceLevel()===gain,[count,level])
   const played = await page.evaluate(()=>window.spoken)
   assert.equal(played.length,count,'每次只播一句')
   assert.ok(played.at(-1).duration > .5)
-  assert.equal(requests.get(page).at(-1),new URL(files.get(line),root).href,line)
+  assert.equal(played.at(-1).first,reusedFrom,'重播時沿用同一句的解碼音訊')
+  if (reusedFrom===count) assert.equal(requests.get(page).at(-1),new URL(files.get(line),root).href,line)
 }
 
 async function recordings() {
@@ -103,25 +106,37 @@ async function recordings() {
 }
 
 async function shot(page,name) {
-  if (process.env.SHOTS) await page.screenshot({path:process.env.SHOTS + '/talk-' + name + '.png',animations:'disabled'})
+  if (process.env.SHOTS) await page.screenshot({path:process.env.SHOTS + '/talk-' + name + '.png'})
 }
 
 async function inspect(page,name) {
   const strip = page.locator('.master-talk')
   await strip.waitFor()
+  await page.waitForFunction(()=>getComputedStyle(document.querySelector('.master-talk')).opacity==='1')
   await shot(page,name)
   const issues = await strip.evaluate(el=>{
     const problems = []
     const cells = [...document.querySelectorAll('main .square')]
     if (cells.length !== 32) problems.push('棋格數量有誤')
-    for (const cell of cells) {
+    // Only passive subtitles must allow play through them. The explicit
+    // replies/history panel has interactive controls of its own.
+    const passive = el.classList.contains('line')
+    if (passive && (!el.matches('.float-note') || getComputedStyle(el).pointerEvents!=='none' ||
+      el.querySelector('button,a,input,[tabindex]'))) problems.push('浮貼攔截點擊或鍵盤焦點')
+    if (passive) {
+      const text = el.querySelector('.quotation span')
+      const style = getComputedStyle(text)
+      if (parseFloat(style.fontSize)<18 || style.opacity!=='1' ||
+        text.clientHeight>Math.ceil(parseFloat(style.lineHeight)*2)) problems.push('浮貼文字需清晰、最多兩行')
+    }
+    for (const cell of passive ? cells : []) {
       const r = cell.getBoundingClientRect()
       const at = cell.ariaLabel.slice(0,2)
       for (const x of [.1,.5,.9]) for (const y of [.1,.5,.9]) {
         if (!cell.contains(document.elementFromPoint(r.x + r.width*x,r.y + r.height*y))) problems.push(at)
       }
     }
-    for (const node of [el,...el.querySelectorAll('button')]) {
+    for (const node of el.querySelectorAll('button')) {
       const r = node.getBoundingClientRect()
       if (r.left<0 || r.top<0 || r.right>innerWidth || r.bottom>innerHeight ||
          !node.contains(document.elementFromPoint(r.x + r.width/2,r.y + r.height/2))) {
@@ -142,17 +157,37 @@ async function roll(players) {
   }
 }
 
-const ask = page => button(page,page.viewportSize().width===568 ? '玄機子' : '與玄機子交談')
+const ask = page => page.locator('.sage:visible,.sage-name:visible').first()
+const line = page => page.locator('.master-talk.line .quotation span')
+
+async function flipThroughNote(page, mobile) {
+  const target = await page.locator('.float-note.master-talk.line').evaluate(note=>{
+    const rect = note.getBoundingClientRect()
+    const hidden = [...document.querySelectorAll('main .square')].filter(c=>c.querySelector('.token.back'))
+    for (const cell of hidden) {
+      const r = cell.getBoundingClientRect()
+      const x1 = Math.max(rect.left,r.left), x2 = Math.min(rect.right,r.right)
+      const y1 = Math.max(rect.top,r.top), y2 = Math.min(rect.bottom,r.bottom)
+      if (x2-x1>8 && y2-y1>8) return {x:(x1+x2)/2,y:(y1+y2)/2,at:cell.dataset.at}
+    }
+  })
+  assert.ok(target,'浮貼下有可點擊的暗子')
+  if (mobile) await page.touchscreen.tap(target.x,target.y)
+  else await page.mouse.click(target.x,target.y)
+  await page.locator('main .square[data-at="'+target.at+'"].open').waitFor()
+}
+
 async function solo(classic) {
   const label = classic ? 'classic' : 'seals'
   const page = await visit(classic)
   assert.equal(requests.get(page).length,0,'封面不預載台詞')
   await enter(page)
-  const quote = page.locator('.master-talk .quotation span')
+  const quote = line(page)
   await heard(page,await quote.innerText(),1)
   if (classic) await click(page,'經典暗棋')
   await page.locator('.table[data-variant=' + label + ']').waitFor()
   assert.ok(sayings.open.includes(await quote.innerText()))
+  await ask(page).click()
   await click(page,'收起對話')
   const count = requests.get(page).length
   await reloadBoard(page)
@@ -168,6 +203,7 @@ async function solo(classic) {
   assert.equal(await answers.count(),3)
   const before = () => page.locator('main .square').evaluateAll(items=>items.map(el=>el.ariaLabel))
   const board = await before()
+  const bounds = await page.locator('main .grid').boundingBox()
   const replies = []
   const first = await page.evaluate(()=>window.spoken.length)
   for (let i=0; i<3; i++) {
@@ -177,25 +213,32 @@ async function solo(classic) {
     await heard(page,text,first+i+1)
     replies.push(text)
     if (i===0) await inspect(page,label + '-reply')
-    await quote.click()
+    assert.deepEqual(await page.locator('main .grid').boundingBox(),bounds,'浮貼不改變棋盤尺寸或位置')
+    await ask(page).click()
   }
   assert.equal(new Set(replies).size,3)
   await click(strip,'最近對話')
-  assert.equal(await quote.innerText(),replies[2])
+  const previousLine = strip.locator('.quotation span')
+  assert.equal(await previousLine.innerText(),replies[2])
   await inspect(page,label + '-recent')
   await click(strip,'上一句')
-  assert.equal(await quote.innerText(),replies[1])
+  assert.equal(await previousLine.innerText(),replies[1])
   assert.equal(await page.evaluate(()=>window.spoken.length),first+3,'翻閱不自動播放')
+  const downloads = requests.get(page).length
   await click(strip,'重播這句')
-  await heard(page,replies[1],first+4)
+  await heard(page,replies[1],first+4,70,first+2)
+  assert.equal(requests.get(page).length,downloads,'最近對話重播不重複下載')
   await click(strip,'下一句')
   assert.ok(await page.evaluate(()=>window.spoken.at(-1).stopped),'翻到下一句立即停止重播')
-  assert.equal(await quote.innerText(),replies[2])
+  assert.equal(await previousLine.innerText(),replies[2])
+  await click(strip,'收起對話')
   if (classic) {
     await page.setViewportSize({width:320,height:568})
-    await inspect(page,'portrait')
+    await page.getByRole('dialog',{name:'請將手機橫放'}).waitFor()
+    await shot(page,'portrait')
+    await turnLandscape(page)
+    await page.locator('main .square').first().waitFor()
   }
-  await click(strip,'收起對話')
   assert.deepEqual(await before(),board,'交談不改變盤面')
   await action(page,'對局設定')
   const toggle = page.getByRole('switch',{name:'玄機子對話'})
@@ -212,13 +255,15 @@ async function solo(classic) {
   await click(page,'關閉')
   await ask(page).click()
   await click(strip,'最近對話')
-  assert.equal(await quote.innerText(),replies[2])
-  // Playing restores the move prompt without cutting off the current voice.
+  assert.equal(await previousLine.innerText(),replies[2])
   await click(strip,'重播這句')
   await heard(page,replies[2],1)
-  await page.locator('main .square:has(.token.back)').first().click()
-  await strip.waitFor({state:'hidden'})
-  assert.ok(await page.evaluate(()=>!window.spoken[0].stopped),'落子不截斷台詞')
+  await click(strip,'收起對話')
+  await ask(page).click()
+  await answers.first().click()
+  await heard(page,await quote.innerText(),2)
+  await flipThroughNote(page,classic)
+  assert.ok(await page.evaluate(()=>!window.spoken[1].stopped),'浮貼下落子不截斷台詞')
   await page.locator('main .turn').filter({hasText:'你的回合'}).waitFor()
   await action(page,'認輸')
   const previous = await page.evaluate(()=>window.spoken.length)
@@ -233,20 +278,24 @@ async function solo(classic) {
 
 async function settings() {
   const page = await visit(false,true)
-  const quote = page.locator('.master-talk .quotation span')
+  const quote = line(page)
   const toggle = page.getByRole('switch',{name:'玄機子語音'})
   const volume = page.getByLabel('語音音量',{exact:true})
   const preview = button(page,'試聽玄機子')
-  // Select a greeting longer than the old five-second subtitle timeout.
+  // Keep a long greeting playing past the four-second passive subtitle.
   await page.evaluate(()=>{ window.random = Math.random; Math.random = () => 0 })
   await enter(page)
   await page.evaluate(()=>{ Math.random = window.random })
   assert.equal(await quote.innerText(),sayings.open[0])
+  const began = await page.evaluate(()=>performance.now())
   await heard(page,sayings.open[0],1)
+  await quote.waitFor({state:'hidden'})
+  const duration = await page.evaluate(()=>performance.now())-began
+  assert.ok(duration>=3200 && duration<=4900,'浮貼約四秒後自行收起，實際 '+duration+' ms')
+  assert.ok(await page.evaluate(()=>!window.spoken[0].ended),'長句收起浮貼後仍繼續播放')
   await page.waitForFunction(()=>window.spoken[0].ended)
   const greeting = await page.evaluate(()=>window.spoken[0])
   assert.ok(greeting.duration>5 && greeting.elapsed>=greeting.duration-.05 && !greeting.stopped,'長句能播完')
-  await quote.waitFor({state:'hidden'})
   await action(page,'對局設定')
   assert.equal(await toggle.getAttribute('aria-checked'),'true','舊版預留的關閉值不應阻擋首次配音')
   assert.equal(await volume.inputValue(),'70')
@@ -254,7 +303,7 @@ async function settings() {
   assert.ok(await preview.isDisabled(),'音量為零時停用試聽')
   await volume.fill('34')
   await preview.click()
-  await heard(page,sayings.open[0],2,34)
+  await heard(page,sayings.open[0],2,34,1)
   await volume.fill('47')
   await page.waitForFunction(()=>window.voiceLevel()===47)
   assert.equal(await page.evaluate(()=>window.spoken.length),2,'調整音量不重播')
@@ -280,9 +329,9 @@ async function silentBrowser() {
   const page = await visit(false)
   await page.evaluate(()=>{ window.AudioContext = undefined })
   await enter(page)
-  const quote = page.locator('.master-talk .quotation span')
+  const quote = line(page)
   assert.ok(sayings.open.includes(await quote.innerText()))
-  await quote.click()
+  await ask(page).click()
   await page.locator('.master-talk .answer').first().click()
   assert.ok(sayings.challenge.includes(await quote.innerText()))
   assert.equal(requests.get(page).length,0)
@@ -295,7 +344,7 @@ async function online() {
   await Promise.all(pages.map(async p=>{
     await enter(p,'線上對戰')
     await click(p,'快速配對')
-    await p.locator('.network').waitFor()
+    await p.locator('.network').waitFor({state:'attached'})
   }))
   const check = async p=>{
     assert.equal(await p.locator('.sage,.sage-name,.master-talk,.parting').count(),0)

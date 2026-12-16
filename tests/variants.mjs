@@ -6,12 +6,12 @@ import { existsSync } from 'node:fs'
 import { chromium } from 'playwright-core'
 import { applyAction, createMatch } from '../src/game/rules.ts'
 import { readSave, waitForSave } from './progress.mjs'
-import { action, button, click, continuePortrait, enter, reloadBoard } from './navigation.mjs'
+import { action, button, click, enter, reloadBoard } from './navigation.mjs'
 
 const port = process.env.TEST_PORT || 3523
 const root = 'http://127.0.0.1:' + port
 const desktop = {width:1363,height:936}
-const phone = {width:390,height:844}
+const phone = {width:844,height:390}
 const square = (page,at) => page.locator('main [data-at="' + at + '"]')
 const myTurn = page => page.locator('main .turn').filter({hasText:'你的回合'}).waitFor()
 const choose = (page,name,scope = 'dialog') => click(page.locator(scope + ' .variant-picker'),name)
@@ -20,7 +20,8 @@ const errors = []
 let browser
 
 async function openPage(viewport = desktop,path = '/',mode) {
-  const page = await browser.newPage({viewport,locale:'zh-TW'})
+  const mobile = viewport === phone
+  const page = await browser.newPage({viewport,locale:'zh-TW',isMobile:mobile,hasTouch:mobile})
   page.setDefaultTimeout(10000)
   page.on('pageerror',e=>errors.push(e.message))
   page.on('console',m=>{ if (m.type()==='error') errors.push(m.text()) })
@@ -35,7 +36,6 @@ async function openPage(viewport = desktop,path = '/',mode) {
 
 async function snapshot(page,name,viewport = desktop,fullPage = true) {
   await page.setViewportSize(viewport)
-  await continuePortrait(page)
   assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth <= innerWidth),name + ' 水平溢出')
   if (process.env.SHOTS) await page.screenshot({
     path:process.env.SHOTS + '/' + name + '.png',fullPage,animations:'disabled',
@@ -198,10 +198,68 @@ async function classicSolo(page) {
   console.log('✔ 經典暗棋電腦回合、重整、悔棋、三次重複和棋、獨立戰績、棋譜及切回奪印')
 }
 
+// The red guard walks both top rows capturing all non-kings. The black
+// king then takes the guard, and a red pawn can take the final king.
+async function captureOrder() {
+  const page = await openPage(phone)
+  await choose(page,'經典暗棋','main')
+  await waitForSave(page,s=>s.current.match.game.variant === 'classic')
+  await rollFirst(page)
+  const path = [0,1,2,3,4,5,6,7,15,14,13,12,11,10,9,8]
+  const ranks = ['pawn','rook','pawn','guard','horse','pawn','elephant','cannon',
+    'cannon','guard','pawn','elephant','pawn','horse','rook']
+  const state = fixture('classic',[
+    ['red','guard'],...ranks.map(rank=>['black',rank]),
+    ['black','king'],['red','pawn'],['red','pawn'],
+  ],[
+    flip(0), ...path.slice(1).flatMap((at,i)=>[flip(at),move(path[i],at)]),
+    flip(16),flip(17),move(16,8),move(17,16),flip(18),
+  ])
+  await loadPosition(page,state)
+  const rival = page.locator('main .player:not(.self) .losses .lost-stone')
+  const own = page.locator('main .player.self .losses .lost-stone')
+  const expected = '卒車卒士馬卒象砲砲士卒象卒馬車'
+  assert.deepEqual(await rival.allTextContents(),[...expected])
+  assert.deepEqual(await own.allTextContents(),['仕'])
+  await action(page,'悔棋')
+  await waitForSave(page,s=>s.current.match.game.history.length === 34)
+  await action(page,'悔棋')
+  await waitForSave(page,s=>s.current.match.game.history.length === 32)
+  assert.deepEqual(await own.allTextContents(),[],'悔棋恢復損子')
+  await loadPosition(page,state)
+  await square(page,16).tap()
+  await square(page,8).tap()
+  await page.getByRole('dialog',{name:'你贏了'}).waitFor()
+  await click(page,'查看盤面')
+  assert.deepEqual(await rival.allTextContents(),[...expected,'將'])
+  assert.deepEqual(await own.allTextContents(),['仕'])
+  await page.getByRole('group',{name:/對手被吃掉 16 枚/}).waitFor()
+  await page.getByRole('group',{name:/我方被吃掉 1 枚/}).waitFor()
+  for (const viewport of [phone,{width:568,height:320}]) {
+    await snapshot(page,'losses-' + viewport.width,viewport,false)
+    const visible = await rival.evaluateAll(nodes=>nodes.filter(el=>{
+      const r=el.getBoundingClientRect()
+      return r.width>0 && r.height>0 && r.left>=0 && r.top>=0 &&
+        r.right<=innerWidth && r.bottom<=innerHeight &&
+        r.right<=document.querySelector('main .grid').getBoundingClientRect().left
+    }).length)
+    assert.equal(visible,16,'16 顆被吃棋子都應顯示在棋盤左側')
+  }
+  await action(page,'棋譜')
+  const black = page.locator('dialog .captured .black')
+  assert.equal(await black.innerText(),[...expected,'將'].join(' '))
+  await click(page,'上一步')
+  assert.equal(await black.innerText(),[...expected].join(' '))
+  await click(page,'回到開局')
+  assert.equal(await black.innerText(),'')
+  await page.close()
+  console.log('✔ 雙方按順序逐顆顯示損子、16 顆完整可見、悔棋還原及棋譜同步')
+}
+
 async function previewThreat(page,label,from,to) {
   const line = button(page.locator('.threat-list'),label)
   await line.click()
-  assert.equal(await line.getAttribute('aria-pressed'),'true')
+  await page.locator('.threat-list').waitFor({state:'hidden'})
   assert.equal(await page.locator('main .square.threat-from').getAttribute('data-at'),String(from))
   assert.equal(await page.locator('main .square.threat-to').getAttribute('data-at'),String(to))
 }
@@ -227,7 +285,7 @@ async function checkLandscape(page) {
     const box = el.getBoundingClientRect()
     return !el.contains(document.elementFromPoint(box.x + box.width/2, box.y + box.height/2))
   }).map(el=>el.ariaLabel))
-  assert.deepEqual(covered,[],'展開威脅清單時仍可點按全部棋格與更多按鈕')
+  assert.deepEqual(covered,[],'選定威脅後仍可點按全部棋格與更多按鈕')
 }
 
 async function sealHints(page) {
@@ -250,24 +308,28 @@ async function sealHints(page) {
     await loadPosition(page,threatPosition(ply))
     const before = await readSave(page)
     const warning = board.locator('.threat')
-    assert.equal(await board.locator('.threat-list:visible').count(),0)
+    const bounds = () => board.locator('.grid').boundingBox()
+    const initial = await bounds()
+    assert.equal(await page.locator('.threat-list:visible').count(),0)
     await warning.click()
-    const lines = board.locator('.threat-list button')
+    const lines = page.locator('.threat-list button')
     await lines.first().waitFor()
+    assert.deepEqual(await bounds(),initial,'展開第三印威脅時棋盤不移動')
     if (ply === 8) {
       assert.equal(await lines.count(),3)
       await previewThreat(page,'對手紅仕 G3 → E3，移形可奪印',22,20)
-      // A full-page capture can reset the scroll position of this nested list.
+      assert.deepEqual(await bounds(),initial,'收起第三印威脅時棋盤不移動')
       await snapshot(page,'threat-swap',phone,false)
     } else {
       assert.equal(await lines.count(),2)
       await previewThreat(page,'對手紅俥 E2 → E3，吃子可奪印',12,20)
+      await warning.click()
       await previewThreat(page,'對手紅帥 D2 → E3，踏風可奪印',11,20)
       await snapshot(page,'threat-diagonal')
+      await page.setViewportSize(phone)
+      await button(page,'更多').waitFor()
       await warning.click()
-      await page.setViewportSize({width:844,height:390})
-      await warning.click()
-      const line = button(board,'對手紅帥 D2 → E3，踏風可奪印')
+      const line = button(page,'對手紅帥 D2 → E3，踏風可奪印')
       // Playwright normally scrolls before a click. Verify discoverability first.
       assert.ok(await line.evaluate(el=>{
         const rect = el.getBoundingClientRect()
@@ -278,10 +340,9 @@ async function sealHints(page) {
         await snapshot(page,'threat-landscape-' + width,{width,height},false)
         await checkLandscape(page)
       }
-      await snapshot(page,'threat-small',{width:320,height:640})
     }
-    await warning.click()
-    await board.locator('.threat-list').waitFor({state:'hidden'})
+    await page.keyboard.press('Escape')
+    await page.locator('.threat-list').waitFor({state:'hidden'})
     assert.equal(await board.locator('.threat-from,.threat-to').count(),0)
     assert.deepEqual(await readSave(page),before)
   }
@@ -326,9 +387,8 @@ async function audioSettings() {
 
 async function paired(page) {
   // The solo board underneath the lobby also has a Start button.
-  await page.locator('.network').waitFor()
+  await page.locator('.network').waitFor({state:'attached'})
   await page.locator('.cover').waitFor({state:'hidden'})
-  await continuePortrait(page)
   await button(page,'開始擲骰').waitFor()
   assert.equal(rooms.get(page).round,1)
 }
@@ -435,8 +495,11 @@ try {
   browser = await chromium.launch({executablePath})
   const solo = await openPage()
   await classicSolo(solo)
-  await sealHints(solo)
   await solo.close()
+  const mobile = await openPage(phone)
+  await sealHints(mobile)
+  await mobile.close()
+  await captureOrder()
   await audioSettings()
   await friendRoom()
   await matchmaking()

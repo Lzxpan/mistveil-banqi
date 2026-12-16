@@ -160,8 +160,14 @@ try {
   await page.evaluate(() => {
     const connect = AudioNode.prototype.connect
     const start = AudioBufferSourceNode.prototype.start
+    const create = AudioContext.prototype.createBuffer
     window.buses = []
     window.voices = []
+    window.samples = 0
+    AudioContext.prototype.createBuffer = function (...args) {
+      window.samples++
+      return create.apply(this, args)
+    }
     AudioNode.prototype.connect = function (to, ...args) {
       if (to instanceof AudioDestinationNode) window.buses.push(this)
       return connect.call(this, to, ...args)
@@ -171,21 +177,40 @@ try {
       return start.apply(this, args)
     }
     document.addEventListener('pointerdown', window.audio.unlockAudio)
+    document.addEventListener('pointerdown', () => {
+      window.samplesDuringGesture = window.samples
+      // The first tap may also switch music off before warming is complete.
+      window.audio.setAudio(true, false)
+    }, { once: true })
     window.audio.setAudio(true, true)
   })
   await page.click('button')
-  await page.waitForFunction(() => window.buses[0]?.context.state === 'running' && window.voices.length)
+  await page.waitForTimeout(120)
+  assert.deepEqual(await page.evaluate(() => [window.samplesDuringGesture, window.samples, window.voices.length]),
+    [0, 0, 0], '首次觸控先解鎖，停止配樂時取消準備，避免延遲播放')
+  await page.evaluate(() => window.audio.setAudio(true, true))
+  await page.waitForFunction(() => window.buses[0]?.context.state === 'running' && window.voices.length &&
+    Math.abs(window.buses[1].gain.value - .5) < .001)
   const controls = await page.evaluate(async () => {
-    const wait = ms => new Promise(resolve => setTimeout(resolve, ms))
     const [fx, music] = window.buses
     const { setAudio, playSound } = window.audio
     const levels = () => [fx, music].map(bus => Math.round(bus.gain.value * 100))
+    // Audio automation runs on the audio clock. A loaded CI browser may
+    // advance that clock more slowly than the wall clock between callbacks.
+    const until = async ready => {
+      const deadline = performance.now() + 3000
+      while (!ready() && performance.now() < deadline) await new Promise(resolve => setTimeout(resolve, 25))
+    }
+    const settled = async () => {
+      const target = fx.context.currentTime + .28
+      await until(() => fx.context.currentTime >= target)
+      return levels()
+    }
     const initial = levels()
     setAudio(true, true, 'guqin', 20, 90)
     // Chromium can defer an idle bus's gain automation until it has input.
     playSound('preview')
-    await wait(275)
-    const sliders = levels()
+    const sliders = await settled()
     const before = window.voices.length
     setAudio(true, true, 'bamboo', 20, 90)
     const switched = window.voices.length > before
@@ -195,25 +220,23 @@ try {
       return window.voices.length > count
     })
     setAudio(true, true, 'bamboo', 0, 43)
-    await wait(280)
-    const noEffects = levels()
+    const noEffects = await settled()
     const count = window.voices.length
     playSound('dice')
     const muted = window.voices.length === count
     setAudio(true, true, 'bamboo', 40, 0)
     playSound('preview')
-    await wait(240)
-    const noMusic = levels()
+    const noMusic = await settled()
     Object.defineProperty(document, 'hidden', { value: true, configurable: true })
     document.dispatchEvent(new Event('visibilitychange'))
-    await wait(175)
+    await until(() => fx.context.state === 'suspended')
     const background = fx.context.state
     delete document.hidden
     document.dispatchEvent(new Event('visibilitychange'))
-    await wait(175)
+    await until(() => fx.context.state === 'running')
     const returned = fx.context.state
     setAudio(false, false)
-    await wait(175)
+    await until(() => fx.context.state === 'suspended')
     return { initial, sliders, switched, effects, noEffects, muted, noMusic, background, returned, stopped: fx.context.state }
   })
   assert.deepEqual(controls, {
@@ -268,13 +291,52 @@ try {
   assert.deepEqual(await page.evaluate(() => window.started), ['new'])
   assert.equal(await page.evaluate(() => window.voices.length - window.beforeSwitch), 1)
   await page.waitForFunction(() => Math.abs(window.buses[2].gain.value - .85) < .001)
+  const cache = await page.evaluate(async () => {
+    const ctx = window.buses[2].context
+    const originalFetch = window.fetch
+    const originalDecode = ctx.decodeAudioData
+    const loads = []
+    let decoded = 0
+    window.fetch = function (url, ...args) {
+      loads.push(url.split('?').at(-1))
+      return originalFetch.call(this, url, ...args)
+    }
+    ctx.decodeAudioData = function (...args) {
+      decoded++
+      return originalDecode.apply(this, args)
+    }
+    function speak(key) {
+      return new Promise((resolve, reject) => {
+        const timer = setTimeout(() => reject(Error(key + ' 語音未播放')), 4000)
+        window.audio.playVoice('/speech.wav?' + key, .8, () => {
+          clearTimeout(timer)
+          resolve(window.voices.at(-1).buffer)
+        })
+      })
+    }
+    const current = window.voices.at(-1).buffer
+    // 'old' was cancelled while decoding. Fill the cache, refresh 'new',
+    // then add a seventh key. Only 'old' should require a second fetch.
+    await speak('old')
+    for (const key of ['a', 'b', 'c', 'd']) await speak(key)
+    const reused = await speak('new') === current
+    await speak('e')
+    const kept = await speak('new') === current
+    await speak('old')
+    window.fetch = originalFetch
+    ctx.decodeAudioData = originalDecode
+    return { reused, kept, loads, decoded }
+  })
+  assert.deepEqual(cache, {
+    reused: true, kept: true, loads: ['old', 'a', 'b', 'c', 'd', 'e', 'old'], decoded: 7,
+  }, '只保留最近使用的六句，重播不下載或解碼，取消的語音不進入快取')
   await page.evaluate(() => {
     Object.defineProperty(document, 'hidden', { value: true, configurable: true })
     document.dispatchEvent(new Event('visibilitychange'))
   })
   await page.waitForFunction(() => window.buses[2].context.state === 'suspended')
   assert.deepEqual(errors, [])
-  console.log('✔ 雙倍拍速、主題與變奏、循環、十聲部、切曲、獨立音量、語音降低配樂 6 dB、解碼失敗、搶播防護與背景暫停')
+  console.log('✔ 分批預熱、雙倍拍速、主題與變奏、循環、十聲部、切曲、獨立音量、語音降低配樂 6 dB、六句快取、解碼失敗、搶播防護與背景暫停')
 } finally {
   await browser.close()
 }

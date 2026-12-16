@@ -45,16 +45,10 @@ export function useMaster(id: string, game: Game, opening: boolean, enabled: boo
   const show = useCallback((line: Remark) => {
     setLatest(line)
     setView('line')
-    // Keep the subtitle visible through the last syllable, including fetch time.
-    // Hiding it automatically never cuts off the voice.
-    const minimum = performance.now() + 5000
-    const hideAfter = (ms: number) => {
-      window.clearTimeout(timer.current)
-      timer.current = window.setTimeout(() => setView('closed'), ms)
-    }
-    hideAfter(5000)
-    if (prefs.voice && prefs.voiceLevel > 0) playVoice(voiceUrl(line), prefs.voiceLevel / 100,
-      seconds => hideAfter(Math.max(minimum - performance.now(), seconds * 1000 + 300)))
+    // The four-second visual hint and the audio clip have independent lifetimes.
+    window.clearTimeout(timer.current)
+    timer.current = window.setTimeout(() => setView('closed'), 4000)
+    if (prefs.voice && prefs.voiceLevel > 0) playVoice(voiceUrl(line), prefs.voiceLevel / 100)
   }, [prefs.voice, prefs.voiceLevel])
 
   useEffect(() => {
@@ -115,7 +109,10 @@ export function useMaster(id: string, game: Game, opening: boolean, enabled: boo
   const recent = log?.recent ?? []
   const visible = enabled && prefs.dialogue && log?.id === id && view !== 'closed'
   const current = view === 'log' ? recent.at(-1 - offset) : latest
-  const strip = visible && <aside className={'master-talk ' + view} aria-label="棋間對話">
+  const line = visible && view === 'line' && current && <aside className="float-note master-talk line" role="status" key={current.cue + current.index}>
+    <div className="quotation"><MessageCircle aria-hidden="true"/><span>{quote(current)}</span></div>
+  </aside>
+  const strip = visible && view !== 'line' && <aside className={'master-talk ' + view} aria-label="棋間對話">
     {view === 'choices' ? <>
       {repliesFor(latest?.cue).map(key => <button key={key} className="answer" aria-label={responses[key]} title={responses[key]} onClick={() => answer(key)}>
         <span>{responses[key]}</span><b>{shortReply[key]}</b>
@@ -134,5 +131,5 @@ export function useMaster(id: string, game: Game, opening: boolean, enabled: boo
     </>}
     <button className="end-talk" aria-label="收起對話" onClick={close}><X/></button>
   </aside>
-  return { strip, choose, hide, close, latest: prefs.dialogue && log?.id === id ? latest : undefined }
+  return { strip, line, choose, hide, close, latest: prefs.dialogue && log?.id === id ? latest : undefined }
 }

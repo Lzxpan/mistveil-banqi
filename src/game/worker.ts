@@ -1,6 +1,9 @@
 import { chooseAction, type Difficulty } from './ai.ts'
-import type { Game } from './rules.ts'
+import type { Action, Game } from './rules.ts'
 
-self.onmessage = ({ data }: MessageEvent<{ game: Game, level: Difficulty }>) => {
-  self.postMessage(chooseAction(data.game, data.level))
+export type SearchRequest = { id: number, game: Game, level: Difficulty }
+export type SearchResult = { id: number, action: Action }
+
+self.onmessage = ({ data }: MessageEvent<SearchRequest>) => {
+  self.postMessage({ id: data.id, action: chooseAction(data.game, data.level) } satisfies SearchResult)
 }

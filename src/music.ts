@@ -90,17 +90,31 @@ export function ensemble(ctx: BaseAudioContext, output: AudioNode) {
   const voices = new Map<Part, { sample: AudioBuffer, seat: StereoPannerNode }>()
   const active = new Set<AudioBufferSourceNode>()
 
-  function play(note: Note, at: number) {
-    const { part, duration, strength, pitch } = note
-    const timbre = timbres[part]
+  function instrument(part: Part) {
     let voice = voices.get(part)
     if (!voice) {
       const seat = ctx.createStereoPanner()
-      seat.pan.value = timbre.pan
+      seat.pan.value = timbres[part].pan
       seat.connect(input)
       voice = { sample: synth(ctx, part), seat }
       voices.set(part, voice)
     }
+    return voice
+  }
+
+  // The real-time player prepares one sample per task. Offline rendering
+  // and isolated stems can still request only the parts they need.
+  const remaining = Object.keys(timbres) as Part[]
+  function prepareNext() {
+    const part = remaining.shift()
+    if (part) instrument(part)
+    return remaining.length === 0
+  }
+
+  function play(note: Note, at: number) {
+    const { part, duration, strength, pitch } = note
+    const timbre = timbres[part]
+    const voice = instrument(part)
     const source = ctx.createBufferSource()
     source.buffer = voice.sample
     const base = part === 'drum' || part === 'wood' ? 1 : 220 / timbre.root
@@ -144,7 +158,7 @@ export function ensemble(ctx: BaseAudioContext, output: AudioNode) {
     active.clear()
     input.gain.setTargetAtTime(1, until + .001, .008)
   }
-  return { play, stop }
+  return { play, stop, prepareNext }
 }
 
 /** Render one complete score at full level without a device or a real-time timer. */

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { PROTOCOL, type ClientMessage, type RoomState, type ServerMessage } from './protocol.ts'
+import { PROTOCOL, type ChatMessage, type ClientMessage, type RoomState, type ServerMessage } from './protocol.ts'
 
 type Entry = Extract<ClientMessage, { type: 'create' | 'match' | 'join' | 'resume' }>
 type Resume = Extract<Entry, { type: 'resume' }>
@@ -7,7 +7,7 @@ type Commands = { send: (message: ClientMessage) => void; leave: () => void }
 
 const SESSION_KEY = 'mist-banqi.room.v1'
 const remote = import.meta.env.VITE_GAME_ORIGIN
-const idle = { room: null as RoomState | null, connecting: false, reconnecting: false, clockOffset: 0 }
+const idle = { liveChat: null as ChatMessage | null, room: null as RoomState | null, connecting: false, reconnecting: false, clockOffset: 0 }
 
 function readSession(): Resume | null {
   try {
@@ -43,6 +43,7 @@ export function useRoom(notify: (text: string) => void) {
     let socket: WebSocket | null = null
     let timer: number | undefined
     let retries = 0
+    let pending: { round: number, ply: number } | undefined
     let ready = false
     let active = true
 
@@ -53,6 +54,7 @@ export function useRoom(notify: (text: string) => void) {
       const ws = socket
       socket = null
       ready = false
+      pending = undefined
       if (voluntary && ws?.readyState === WebSocket.OPEN) {
         ws.send(JSON.stringify({ type: 'leave' }))
       }
@@ -132,16 +134,18 @@ export function useRoom(notify: (text: string) => void) {
           reset()
           alertPlayer(msg.message || '房間已到期，或此座位已在其他分頁接回。')
         } else if (msg.type === 'error') {
+          pending = undefined
           if (!ready) reset()
           alertPlayer(msg.message)
         } else if (msg.type === 'chat') {
           setView(prev => {
             const room = prev.room
             if (!room || room.round !== msg.round || (room.chat?.at(-1)?.id ?? -1) >= msg.message.id) return prev
-            return { ...prev, room: { ...room, chat: [...(room.chat ?? []), msg.message].slice(-100) } }
+            return { ...prev, liveChat: msg.message, room: { ...room, chat: [...(room.chat ?? []), msg.message].slice(-100) } }
           })
         } else if (msg.type === 'state') {
           window.clearTimeout(timer)
+          if (pending && (pending.round !== msg.round || pending.ply !== msg.game?.history.length || msg.game.result)) pending = undefined
           ready = true
           retries = 0
           if (session?.token !== msg.token || session.code !== msg.code) {
@@ -152,7 +156,7 @@ export function useRoom(notify: (text: string) => void) {
           setView(prev => {
             const sameRound = prev.room?.code === msg.code && prev.room.round === msg.round
             const chat = msg.chat ?? (sameRound ? prev.room?.chat : []) ?? []
-            return { room: { ...msg, chat }, connecting: false, reconnecting: false, clockOffset }
+            return { liveChat: null, room: { ...msg, chat }, connecting: false, reconnecting: false, clockOffset }
           })
         }
       }
@@ -169,8 +173,13 @@ export function useRoom(notify: (text: string) => void) {
         }
         // Never replay a pending move after resuming. The server returns the
         // authoritative board with the current round and ply.
-        if (ready && socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify(message))
-        else alertPlayer('尚未連上房間，請稍候再試。')
+        if (ready && socket?.readyState === WebSocket.OPEN) {
+          if (message.type === 'play') {
+            if (pending) return
+            pending = message
+          }
+          socket.send(JSON.stringify(message))
+        } else alertPlayer('尚未連上房間，請稍候再試。')
       },
     }
 

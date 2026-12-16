@@ -1,5 +1,7 @@
-import { BookOpen, Maximize, Minimize, MoreHorizontal, RotateCw, Music2, Music4, Play, Settings, Swords, Users } from 'lucide-react'
-import { useEffect, useState, type CSSProperties } from 'react'
+import { BookOpen, Maximize, Minimize, MoreHorizontal, RotateCw, Smartphone, Music2, Music4, Play, Settings, Swords, Users } from 'lucide-react'
+import { useLayoutEffect, useRef, type CSSProperties } from 'react'
+import type { usePhoneScreen } from './screen.ts'
+import './orientation.css'
 
 export function tabFlag(key: string) {
   try { return sessionStorage.getItem('mist-' + key) === '1' } catch { return false }
@@ -52,34 +54,32 @@ export function Cover({ resume, ready, music, enter, start, online, rules, setti
   </main>
 }
 
-export function PhoneTools({ more, notify }: {
-  more: () => void, notify: (message: string) => void,
+export function PhoneTools({ more, screen }: {
+  more: () => void, screen: ReturnType<typeof usePhoneScreen>,
 }) {
-  const [full, setFull] = useState(!!document.fullscreenElement)
-  useEffect(() => {
-    const sync = () => setFull(!!document.fullscreenElement)
-    document.addEventListener('fullscreenchange', sync)
-    return () => document.removeEventListener('fullscreenchange', sync)
-  }, [])
-  async function toggle() {
-    try {
-      if (document.fullscreenElement) await document.exitFullscreen()
-      else await document.documentElement.requestFullscreen()
-    } catch { notify('瀏覽器未允許全螢幕，已保留目前版面') }
-  }
+  const { supported, full, toggle } = screen
   return <div className="phone-tools">
-    {document.fullscreenEnabled && <button aria-label={full ? '退出全螢幕' : '全螢幕'} aria-pressed={full} onClick={toggle}>
+    {supported && <button aria-label={full ? '退出全螢幕' : '全螢幕'} aria-pressed={full} onClick={toggle}>
       {full ? <Minimize/> : <Maximize/>}
     </button>}
     <button aria-label="更多" onClick={more}><MoreHorizontal/></button>
   </div>
 }
 
-export function RotationHint() {
-  const [done, dismiss] = useState(() => tabFlag('portrait-ok'))
-  if (done) return null
-  return <div className="rotate-tip">
-    <span><RotateCw aria-hidden="true"/>橫拿手機，棋盤更大</span>
-    <button onClick={() => { flagTab('portrait-ok'); dismiss(true) }}>繼續直向遊玩</button>
-  </div>
+export function RotationHint({ online }: { online: boolean }) {
+  const ref = useRef<HTMLDialogElement>(null)
+  useLayoutEffect(() => {
+    const dialog = ref.current!
+    dialog.showModal()
+    return () => dialog.close()
+  }, [])
+  return <dialog className="rotation-gate" aria-labelledby="rotate-heading" ref={ref}
+    onCancel={e => e.preventDefault()} onKeyDown={e => e.stopPropagation()}>
+    <div className="cover-title"><h1><Wordmark/></h1></div>
+    <div className="rotate-symbol" aria-hidden="true"><RotateCw/><Smartphone/></div>
+    <section>
+      <h2 id="rotate-heading">請將手機橫放</h2>
+      <p>{online ? '線上對局仍在計時，請橫放繼續。' : '轉為橫向後，遊戲會自動顯示。'}</p>
+    </section>
+  </dialog>
 }

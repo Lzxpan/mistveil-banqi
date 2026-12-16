@@ -39,7 +39,7 @@
   inset: 0;
   background: linear-gradient(118deg, transparent 43%, #fff6 48%, #fffd 50%, transparent 58%) 100% 50% / 300% 100%;
   mask-image: radial-gradient(circle closest-side, transparent 74%, black 85%);
-  animation: jade-sheen .65s ease-out both;
+  animation: jade-sheen .38s ease-out both;
 }
 @keyframes jade-sheen {
   from { background-position: 100% 50%; opacity: 0 }
@@ -54,7 +54,7 @@
 
 /* Mirror the cloud only on the underside, so it faces the viewer before the flip. */
 .stone.flipping, .stone.flipping::before, .stone.flipping .token {
-  animation: jade-turn .47s cubic-bezier(.38,.08,.4,1);
+  animation: jade-turn .39s cubic-bezier(.38,.08,.4,1);
 }
 .stone.flipping::before {
   content: '';
@@ -97,8 +97,15 @@
   isolation:auto; z-index:auto;
 }
 .grid:has(> .jade-layer[data-ready]) > .square::before { z-index:0 }
-.grid:has(> .jade-layer[data-ready]) .stone { opacity:0; animation:none }
+.grid:has(> .jade-layer[data-ready]) .stone { opacity:0; display:none }
 .grid:has(> .jade-layer[data-ready]) :is(.seal-sign,.target,.next-seal) { z-index:2 }
+/* Automatic quality only. Trim scenery before ambient glints and particles.
+   Keep the seal marker, action ring and moving jade visible at every level. */
+.app[data-jade-fx] .landscape i:not(:nth-child(4n)) { display:none }
+.app:is([data-jade-fx="2"], [data-jade-fx="3"]) .landscape i { display:none }
+.app:is([data-jade-fx="2"], [data-jade-fx="3"]) .seal-sign .jewel { animation:none }
+.app[data-jade-fx="3"] .pulse i:nth-child(even) { display:none }
+.app[data-jade-fx="3"] .pulse i::after { box-shadow:none }
 @media (prefers-reduced-motion: reduce) {
   .grid .stone, .grid .stone .token, .grid .stone .token::before { animation:none; transition:none }
   .stone.flipping::before, .grid .depart, .grid .pulse, .grid .claim { display:none }

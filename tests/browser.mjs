@@ -7,7 +7,7 @@ import { once } from 'node:events'
 import { chooseAction } from '../src/game/ai.ts'
 import { DICE_MS } from '../src/protocol.ts'
 import { readSave, waitForSave } from './progress.mjs'
-import { action, button, click, continuePortrait, enter, reloadBoard } from './navigation.mjs'
+import { action, button, click, turnLandscape, enter, reloadBoard } from './navigation.mjs'
 
 const port = process.env.TEST_PORT || 3328
 const root = 'http://127.0.0.1:' + port
@@ -304,7 +304,7 @@ try {
   await Promise.all([a,b].map(async p=>{
     await p.locator('.network').waitFor()
     await stage(p).waitFor()
-    await continuePortrait(p)
+    await turnLandscape(p)
   }))
   await snap(a,'dice')
   await snap(b,'dice-mobile')

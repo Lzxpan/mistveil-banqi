@@ -1,14 +1,22 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import {
-  Color, InstancedMesh, Object3D, OrthographicCamera, PlaneGeometry,
+  Color, DynamicDrawUsage, InstancedMesh, Matrix4, Object3D, OrthographicCamera, PlaneGeometry,
   Scene, ShaderMaterial, WebGLRenderer, type CanvasTexture,
 } from 'three'
+import { JadeQuality } from './jadeQuality.ts'
 import { HEIGHT, WIDTH, type Game } from '../game/rules.ts'
 import { engravings, faceIndex, jadeMaterial, stoneGeometry } from './jadeMaterial.ts'
 
 export type Quality = 'auto' | 'high' | 'standard' | 'low'
 interface View { game: Game, chosen?: number | null, motion: boolean }
 const clamp = (n: number) => Math.min(1, Math.max(0, n))
+const ease = (n: number) => n * n * (3 - 2 * n)
+// Shift the pair of exchange arcs inward near an edge. Both counters need
+// half a cell of clearance throughout the move, including at maximum lift.
+function arc(position: number, offset: number, cells: number) {
+  const limit = (cells - 1) / 2 - Math.abs(offset)
+  return Math.max(-limit, Math.min(limit, position)) + offset
+}
 
 function sceneFor(canvas: HTMLCanvasElement, gl: WebGL2RenderingContext, atlas: CanvasTexture, high: boolean) {
   const renderer = new WebGLRenderer({ canvas, context: gl, alpha: true, antialias: true })
@@ -39,75 +47,190 @@ function sceneFor(canvas: HTMLCanvasElement, gl: WebGL2RenderingContext, atlas: 
   stones.frustumCulled = shadows.frustumCulled = false
   scene.add(shadows, stones)
   const obj = new Object3D()
-  const data = new Color()
+  // Keep each square's transforms across frames. The two draw calls below
+  // compact only the instances overlapping the part of the canvas we clear.
+  const poses = Array.from({ length: WIDTH * HEIGHT }, () => ({
+    x: 0, y: 0, id: -1, active: false, picked: false, changed: false,
+    stone: new Matrix4(), shadow: new Matrix4(), face: new Color(), shade: new Color(),
+  }))
+  const slots = new Int8Array(poses.length).fill(-1)
+  for (const mesh of [stones, shadows]) {
+    mesh.setColorAt(0, poses[0].face)
+    mesh.instanceMatrix.setUsage(DynamicDrawUsage)
+    mesh.instanceColor!.setUsage(DynamicDrawUsage)
+  }
+  const retained = !!gl.getContextAttributes()?.preserveDrawingBuffer
+  let repaint = true
+  let width = 0, height = 0
+
+  // One world unit per cell. Include both the previous and current position,
+  // with room for lift, shadow and antialiasing. WebGL's origin is bottom left.
+  const margin = .7
+  const areas = Array.from({ length: 2 }, () => ({ left: 0, bottom: 0, right: 0, top: 0 }))
+  type Area = typeof areas[number]
+  function overlaps(area: Area, x: number, y: number) {
+    return x + margin >= area.left && x - margin <= area.right &&
+      y + margin >= area.bottom && y - margin <= area.top
+  }
+
+  function paint(area?: Area) {
+    renderer.setScissorTest(!!area)
+    if (area) {
+      const { left, bottom, right, top } = area
+      const x = Math.floor((left / WIDTH + .5) * width)
+      const y = Math.floor((bottom / HEIGHT + .5) * height)
+      renderer.setScissor(x, y, Math.ceil((right / WIDTH + .5) * width) - x, Math.ceil((top / HEIGHT + .5) * height) - y)
+    }
+    let count = 0, first = poses.length, end = 0
+    for (let at = 0; at < poses.length; at++) {
+      const pose = poses[at]
+      if (pose.id === -1) continue
+      if (area && !overlaps(area, pose.x, pose.y)) continue
+      if (pose.changed || slots[count] !== at) {
+        slots[count] = at
+        shadows.setMatrixAt(count, pose.shadow)
+        shadows.setColorAt(count, pose.shade)
+        stones.setMatrixAt(count, pose.stone)
+        stones.setColorAt(count, pose.face)
+        first = Math.min(first, count)
+        end = count + 1
+      }
+      count++
+    }
+    // A later, wider redraw may assign this piece back to an old slot.
+    // Invalidate unused slots so it cannot regain a stale transform there.
+    slots.fill(-1, count)
+    for (const mesh of [stones, shadows]) {
+      mesh.count = count
+      if (end > first) {
+        for (const attr of [mesh.instanceMatrix, mesh.instanceColor!]) {
+          attr.clearUpdateRanges()
+          attr.addUpdateRange(first * attr.itemSize, (end - first) * attr.itemSize)
+          attr.needsUpdate = true
+        }
+      }
+    }
+    renderer.render(scene, camera)
+  }
 
   function draw({ game, chosen }: View, elapsed: number, selectionTime: number) {
     const last = game.history.at(-1)
     const action = last?.action
-    const flip = clamp(elapsed / 495)
-    const slide = clamp(elapsed / 380)
-    const pick = clamp(selectionTime / 160)
+    const duration = action?.type === 'flip' ? (action.second == null ? 390 : 410)
+      : action?.skill === 'swap' ? 380 : action?.skill === 'diagonal' ? 270 : last?.captured ? 290 : 250
+    const t = clamp(elapsed / duration)
+    const slide = ease(t)
+    const pick = ease(clamp(selectionTime / 120))
+    const reward = last?.claimed != null || last?.captured || game.result?.winner != null
+    const gleamEnd = duration + (reward ? 460 : 0)
+    let animating = false
+
+    // Double reveals and swaps can affect opposite corners. Keep two small
+    // paint areas, falling back to a full redraw for a larger state change.
     let count = 0
-    game.board.forEach((cell, at) => {
-      if (cell === null) return
-      const id = faceIndex(cell)
+    function include(x: number, y: number) {
+      if (repaint) return
+      if (!retained) { repaint = true; return }
+      let index = 0
+      while (index < count && !overlaps(areas[index], x, y)) index++
+      const area = areas[index]
+      if (!area) { repaint = true; return }
+      if (index === count) {
+        count++
+        area.left = area.right = x
+        area.top = area.bottom = y
+      }
+      area.left = Math.min(area.left, x - margin)
+      area.bottom = Math.min(area.bottom, y - margin)
+      area.right = Math.max(area.right, x + margin)
+      area.top = Math.max(area.top, y + margin)
+    }
+
+    for (let at = 0; at < poses.length; at++) {
+      const pose = poses[at]
+      const cell = game.board[at]
+      const id = cell === null ? -1 : faceIndex(cell)
       const chosenHere = at === chosen
+      const flip = action?.type === 'flip' && (at === action.at || at === action.second)
+      const swap = action?.type === 'move' && action.skill === 'swap' && at === action.from
+      const moving = action?.type === 'move' && at === action.to
+      const active = (chosenHere && selectionTime < 380) || ((flip || swap) && t < 1) || (moving && elapsed < gleamEnd)
+      pose.changed = active || pose.active || pose.id !== id || pose.picked !== chosenHere
+      if (!pose.changed) continue
+      if (pose.id !== -1) include(pose.x, pose.y)
+      pose.id = id
+      pose.picked = chosenHere
+      pose.active = active
+      if (id === -1) continue
+      animating ||= active
       let x = at % WIDTH - (WIDTH - 1) / 2
       let y = (HEIGHT - 1) / 2 - Math.floor(at / WIDTH)
       let lift = chosenHere ? pick : 0
       let depth = lift * .14
       let roll = id ? 0 : Math.PI
-      let gleam = chosenHere ? clamp(selectionTime / 610) : 1
-      if (action?.type === 'flip' && (at === action.at || at === action.second) && flip < 1) {
-        // Parabolic lift, with angular acceleration before the apex. The
-        // orthographic camera makes the rim thickness visible at half-turn.
-        lift = 4 * flip * (1 - flip)
+      let gleam = chosenHere ? clamp(selectionTime / 380) : 1
+      if (flip && t < 1) {
+        lift = 4 * t * (1 - t)
         depth = .5 * lift
-        roll = Math.PI * (.5 + .5 * Math.cos(flip * Math.PI))
-      } else if (action?.type === 'move') {
-        const swap = action.skill === 'swap' && action.from === at
-        if (action.to === at || swap) {
-          const start = swap ? action.to : action.from
-          const remaining = (1 - slide) ** 2
-          x += (start % WIDTH - at % WIDTH) * remaining
-          y += (Math.floor(at / WIDTH) - Math.floor(start / WIDTH)) * remaining
-          if (slide < 1) {
-            lift = Math.sin(slide * Math.PI)
-            depth = lift * (swap ? .29 : .63)
+        roll = Math.PI * (1 - slide)
+      } else if (moving || swap) {
+        const start = swap ? action.to : action.from
+        x += (start % WIDTH - at % WIDTH) * (1 - slide)
+        y += (Math.floor(at / WIDTH) - Math.floor(start / WIDTH)) * (1 - slide)
+        if (t < 1) {
+          lift = Math.sin(t * Math.PI)
+          depth = lift * (swap ? .29 : .63)
+          // Exchange along opposite arcs so the two counters stay distinct.
+          if (action.skill === 'swap') {
+            const dx = at % WIDTH - start % WIDTH
+            const dy = Math.floor(start / WIDTH) - Math.floor(at / WIDTH)
+            const bend = .29 * lift / Math.hypot(dx, dy)
+            x = arc(x, -dy * bend, WIDTH)
+            y = arc(y, dx * bend, HEIGHT)
           }
-          if (!swap && (last?.claimed != null || last?.captured || game.result?.winner != null))
-            gleam = clamp((elapsed - 310) / 590)
         }
+        if (moving && reward && !chosenHere) gleam = clamp((elapsed - duration) / 460)
       }
+      pose.x = x
+      pose.y = y
+      include(x, y)
       obj.position.set(x + .028, y - .065 - .035 * lift, 0)
       obj.scale.setScalar(1 + .1 * lift)
       obj.rotation.set(0, 0, 0)
       obj.updateMatrix()
-      shadows.setMatrixAt(count, obj.matrix)
-      shadows.setColorAt(count, data.setRGB(.8 - .4 * lift, 0, 0))
+      pose.shadow.copy(obj.matrix)
+      pose.shade.setRGB(.8 - .4 * lift, 0, 0)
       obj.position.set(x, y + .058 * lift, .27 + depth)
       // The same tilt on each piece keeps coordinates square even on phones.
       obj.rotation.set(-.365 + .065 * lift, roll, 0)
       obj.scale.setScalar(1 + .042 * lift)
       obj.updateMatrix()
-      stones.setMatrixAt(count, obj.matrix)
-      stones.setColorAt(count, data.setRGB(id, chosenHere ? pick : 0, gleam))
-      count++
-    })
-    for (const mesh of [stones, shadows]) {
-      mesh.count = count
-      mesh.instanceMatrix.needsUpdate = true
-      if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true
+      pose.stone.copy(obj.matrix)
+      pose.face.setRGB(id, chosenHere ? pick : 0, gleam)
     }
-    renderer.render(scene, camera)
+
+    if (repaint) paint()
+    else for (let index = 0; index < count; index++) paint(areas[index])
+    repaint = false
+    return animating
   }
 
   return {
     draw,
-    resize() {
+    warm() {
+      renderer.compile(scene, camera)
+      renderer.initTexture(atlas)
+    },
+    resize(cssWidth: number, scale: number) {
       const ratio = Math.max(high ? 1.8 : 1.3, Math.min(window.devicePixelRatio || 1, high ? 2.5 : 1.6))
-      const width = Math.min(high ? 2304 : 1360, Math.round(canvas.clientWidth * ratio))
-      renderer.setSize(width, Math.round(width * HEIGHT / WIDTH), false)
+      const limit = high ? 2304 : 1360
+      const base = Math.min(limit, cssWidth * ratio)
+      const next = Math.round(Math.max(Math.min(cssWidth, limit), base * scale))
+      if (next === width || next === 0) return
+      width = next
+      height = Math.round(width * HEIGHT / WIDTH)
+      renderer.setSize(width, height, false)
+      repaint = true
     },
     dispose() {
       for (const mesh of [stones, shadows]) {
@@ -141,44 +264,56 @@ export function JadeLayer({ quality, game, motion, chosen }: View & { quality: Q
     let disposed = false
     let frame = 0
     let moveAt = -Infinity, selectedAt = -Infinity
-    let prevFrame = 0, slow = 0
+    const app = canvas.closest<HTMLElement>('.app')
+    const policy = quality === 'auto' ? new JadeQuality() : null
     const reduced = matchMedia('(prefers-reduced-motion: reduce)')
+    let prevFrame = 0
+    let needsResize = true, cssWidth = 0
     function fail() {
       if (!disposed) setFallback(true)
     }
     function render(now: number) {
       frame = 0
-      if (!scene || disposed || document.hidden || !canvas!.clientWidth) return
+      if (!scene || disposed || document.hidden) return
       const current = state.current
       const animate = current.motion && !reduced.matches
       const step = animate ? now - moveAt : Infinity
       const selection = animate ? now - selectedAt : Infinity
       try {
-        scene.draw(current, step, selection)
-        canvas!.dataset.ready = 'true'
-      } catch { fail(); return }
-      if (quality === 'auto' && prevFrame) {
-        // Count consecutive slow frames only during an animation, never
-        // think time, a resize, shader warmup or a suspended tab.
-        slow = now - prevFrame > 44 ? slow + 1 : 0
-        if (slow >= 8) { fail(); return }
-      }
-      const last = current.game.history.at(-1)
-      const duration = last?.claimed != null || last?.captured || current.game.result ? 900 : 500
-      prevFrame = (step < duration || selection < 610) ? now : 0
-      if (prevFrame) frame = requestAnimationFrame(render)
+        if (needsResize) {
+          needsResize = false
+          cssWidth = canvas!.clientWidth
+          scene.resize(cssWidth, policy?.scale ?? 1)
+        }
+        if (!cssWidth) return
+        const active = scene.draw(current, step, selection)
+        if (!canvas!.dataset.ready) canvas!.dataset.ready = 'true'
+        if (policy && prevFrame && animate) policy.sample(now - prevFrame)
+        prevFrame = active ? now : 0
+        if (active) frame = requestAnimationFrame(render)
+        else if (policy?.finish()) {
+          if (app) {
+            if (policy.effects) app.dataset.jadeFx = String(policy.effects)
+            else delete app.dataset.jadeFx
+          }
+          queueResize()
+        }
+      } catch { fail() }
     }
     function invalidate() {
       prevFrame = 0
-      if (!frame) frame = requestAnimationFrame(render)
+      policy?.cancel()
+      if (!frame && !document.hidden) frame = requestAnimationFrame(render)
     }
-    const resize = new ResizeObserver(() => {
-      scene?.resize()
+    function queueResize() {
+      needsResize = true
       invalidate()
-    })
+    }
+    const resize = new ResizeObserver(queueResize)
     async function mount() {
       if (!canvas) return
-      gl = canvas.getContext('webgl2', { alpha:true, antialias:true })
+      // Keep previously drawn pixels so scissored updates never erase stationary pieces.
+      gl = canvas.getContext('webgl2', { alpha:true, antialias:true, preserveDrawingBuffer:true })
       if (!gl) return fail()
       const debug = gl.getExtension('WEBGL_debug_renderer_info')
       if (quality === 'auto' && debug && /swiftshader|llvmpipe|software rasterizer/i.test(gl.getParameter(debug.UNMASKED_RENDERER_WEBGL))) return fail()
@@ -195,10 +330,11 @@ export function JadeLayer({ quality, game, motion, chosen }: View & { quality: Q
         if (next.chosen !== previous.chosen) selectedAt = next.chosen == null ? -Infinity : performance.now()
         invalidate()
       }
-      scene.resize()
+      scene.warm()
       resize.observe(canvas)
+      window.addEventListener('resize', queueResize)
       reduced.addEventListener('change', invalidate)
-      document.addEventListener('visibilitychange', invalidate)
+      document.addEventListener('visibilitychange', queueResize)
       invalidate()
     }
     canvas.addEventListener('webglcontextlost', fail)
@@ -209,7 +345,9 @@ export function JadeLayer({ quality, game, motion, chosen }: View & { quality: Q
       resize.disconnect()
       cancelAnimationFrame(frame)
       canvas.removeEventListener('webglcontextlost', fail)
-      document.removeEventListener('visibilitychange', invalidate)
+      document.removeEventListener('visibilitychange', queueResize)
+      window.removeEventListener('resize', queueResize)
+      if (app) delete app.dataset.jadeFx
       reduced.removeEventListener('change', invalidate)
       scene?.dispose()
       atlas?.dispose()

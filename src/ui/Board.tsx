@@ -1,4 +1,4 @@
-import { useEffect, useState, type CSSProperties, type ReactNode } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import { HEIGHT, WIDTH, glyph, isPiece, nextSeal, type Game } from '../game/rules.ts'
 import { position, sideName } from '../game/table.ts'
 import type { Threat } from './Variants.tsx'
@@ -37,13 +37,19 @@ interface Props {
   motion?: boolean
   threat?: Threat
   onPreview?: () => void
+  overlay?: ReactNode
   children?: ReactNode
 }
-export function Board({ game, chosen, options = [], sources = [], onCell, mini, children, threat, onPreview, quality = 'auto', motion = true }: Props) {
+const empty: number[] = []
+export function Board({ game, chosen, options = empty, sources = empty, onCell, mini, children, overlay, threat, onPreview, quality = 'auto', motion = true }: Props) {
   const [focus, setFocus] = useState(0)
   const [preview, setPreview] = useState<number | null>(null)
   const rolling = !!children
-  const destinations = game.seals.map((at, path) => nextSeal(path, at))
+  const destinations = useMemo(() => game.seals.map((at, path) => nextSeal(path, at)), [game.seals])
+  // Chat, audio and HUD timers can update without reconciling 32 squares.
+  const dispatch = useRef(onCell)
+  useLayoutEffect(() => { dispatch.current = onCell }, [onCell])
+  const disabled = !onCell
   useEffect(() => { if (threat) setPreview(null) }, [threat])
   // Replay follows the selected route through time. On the live board a move ends the preview.
   useEffect(() => {
@@ -59,17 +65,15 @@ export function Board({ game, chosen, options = [], sources = [], onCell, mini, 
     window.addEventListener('keydown', closePreview, true)
     return () => window.removeEventListener('keydown', closePreview, true)
   }, [mini, preview, rolling])
-  const last = game.history.at(-1)
-  const a = last?.action
-  const from = a?.type === 'move' ? a.from : -1
-  const to = a?.type === 'move' ? a.to : a?.at
-  const second = a?.type === 'flip' ? a.second : undefined
-  const magic = a?.type === 'move' ? a.skill : second != null ? 'double' : null
-  const board = <div className={'wood with-axes' + (mini ? ' mini' : '')} aria-label="暗棋棋盤">
-    <div className="filigree"><Corner/><Corner/><Corner/><Corner/></div>
-    <div className="board-files" aria-hidden="true">{files.map(f => <span key={f}>{f}</span>)}</div>
-    <div className="board-ranks" aria-hidden="true">{ranks.map(r => <span key={r}>{r}</span>)}</div>
-    <div className="grid" inert={rolling}>
+  const grid = useMemo(() => {
+    const last = game.history.at(-1)
+    const a = last?.action
+    const from = a?.type === 'move' ? a.from : -1
+    const to = a?.type === 'move' ? a.to : a?.at
+    const second = a?.type === 'flip' ? a.second : undefined
+    const magic = a?.type === 'move' ? a.skill : second != null ? 'double' : null
+    const travel = magic === 'swap' ? 380 : magic === 'diagonal' ? 270 : last?.captured ? 290 : 250
+    return <div className="grid" inert={rolling}>
       {game.board.map((cell, i) => {
         const seal = game.seals.includes(i)
         const currentSeal = preview != null && game.seals[preview] === i
@@ -86,9 +90,9 @@ export function Board({ game, chosen, options = [], sources = [], onCell, mini, 
           active && 'chosen', target && 'available', sources.includes(i) && 'source', isPiece(cell) && 'open'].filter(Boolean).join(' ')
         const motion = mini ? '' : swapped ? 'moving' : !mark ? '' : a?.type === 'flip' ? 'flipping' : 'moving'
         const origin = swapped ? to! : from
-        const style = { '--dx': origin % 8 - i % 8, '--dy': Math.floor(origin / 8) - Math.floor(i / 8) } as CSSProperties
+        const style = { '--travel': travel + 'ms', '--dx': origin % 8 - i % 8, '--dy': Math.floor(origin / 8) - Math.floor(i / 8) } as CSSProperties
         return <button type="button" className={classes} key={i} aria-label={position(i) + ' ' + description + (seal ? ' 靈印' : '') + (target ? ' 可選' : '') + (nextSpot ? ' 下一印，尚未生效' : '') + (marker ? ' 對手威脅' + marker : '')}
-          data-at={i} disabled={mini} aria-disabled={!onCell} aria-pressed={active} onClick={() => onCell?.(i)}
+          data-at={i} disabled={mini} aria-disabled={disabled} aria-pressed={active} onClick={() => dispatch.current?.(i)}
           tabIndex={!mini && i === focus ? 0 : -1} onFocus={() => setFocus(i)}
           onKeyDown={e => {
             const delta: Record<string, number> = { ArrowLeft: -1, ArrowRight: 1, ArrowDown: 8, ArrowUp: -8 }
@@ -119,6 +123,13 @@ export function Board({ game, chosen, options = [], sources = [], onCell, mini, 
       })}
       {!mini && quality !== 'low' && <JadeLayer key={quality} quality={quality} game={game} chosen={chosen} motion={motion}/>}
     </div>
+  }, [game, rolling, preview, destinations, chosen, options, sources, threat, mini, disabled, focus, quality, motion])
+  const board = <div className={'wood with-axes' + (mini ? ' mini' : '')} aria-label="暗棋棋盤">
+    <div className="filigree"><Corner/><Corner/><Corner/><Corner/></div>
+    <div className="board-files" aria-hidden="true">{files.map(f => <span key={f}>{f}</span>)}</div>
+    <div className="board-ranks" aria-hidden="true">{ranks.map(r => <span key={r}>{r}</span>)}</div>
+    {grid}
+    {overlay}
     {children}
   </div>
   return <>

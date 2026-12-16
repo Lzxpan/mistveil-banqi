@@ -6,7 +6,7 @@ import { once } from 'node:events'
 import { existsSync } from 'node:fs'
 import { chromium } from 'playwright-core'
 import { applyAction, createMatch } from '../src/game/rules.ts'
-import { action, button, click, continuePortrait, enter, reloadBoard } from './navigation.mjs'
+import { action, button, click, turnLandscape, enter, reloadBoard } from './navigation.mjs'
 
 function accessSave(page, setup) {
   return page.evaluate(setup => new Promise((resolve,reject) => {
@@ -80,7 +80,7 @@ async function openPage(context,mode) {
 
 async function snapshot(page,name,viewport = desktop) {
   await page.setViewportSize(viewport)
-  await continuePortrait(page)
+  await turnLandscape(page)
   const width = await page.evaluate(()=>document.documentElement.scrollWidth)
   assert.ok(width <= viewport.width,name + ' 畫面寬度超出 ' + viewport.width)
   if (process.env.SHOTS) {

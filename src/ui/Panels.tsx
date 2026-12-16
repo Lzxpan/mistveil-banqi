@@ -13,6 +13,7 @@ import { Board, Jewel } from './Board.tsx'
 import { playVoice, setVoiceVolume, stopVoice, tracks, type Track } from '../audio.ts'
 import { VariantPicker, variants } from './Variants.tsx'
 import { SearchStatus } from './Online.tsx'
+import { canFullscreen, isPhone, isStandalone, usePortrait } from './screen.ts'
 
 type Network = ReturnType<typeof useRoom>
 
@@ -20,7 +21,11 @@ export function Modal({ title, children, close, wide, notice }: {
   title: string, children: ReactNode, close?: () => void, wide?: boolean, notice: string,
 }) {
   const el = useRef<HTMLDialogElement>(null)
+  const portrait = usePortrait()
   useEffect(() => {
+    // Keep drafts and local panel state mounted. New dialogs must not enter
+    // the top layer over the portrait guide, even on reconnect or timeout.
+    if (portrait) return
     const current = el.current!
     const viewport = window.visualViewport
     // A software keyboard can pan and shrink the visual viewport without
@@ -46,7 +51,7 @@ export function Modal({ title, children, close, wide, notice }: {
       viewport?.removeEventListener('scroll', syncViewport)
       current.close()
     }
-  }, [])
+  }, [portrait])
   useEffect(() => { el.current!.scrollTop = 0 }, [title])
   return <dialog ref={el} onCancel={e => { e.preventDefault(); close?.() }}
     onClick={e => { if (e.target === el.current) close?.() }}
@@ -115,7 +120,7 @@ export function Rules({ variant }: { variant: Variant }) {
 }
 
 export const defaults = {
-  sound: true, music: true, hints: true, motion: !window.matchMedia('(prefers-reduced-motion: reduce)').matches,
+  sound: true, music: true, hints: true, autoFullscreen: true, motion: !window.matchMedia('(prefers-reduced-motion: reduce)').matches,
   quality: 'auto' as Quality, dialogue: true, frequency: 'normal' as Frequency, voice: true, voiceConfigured: true, voiceLevel: 70,
   track: 'bamboo' as Track, sfxLevel: 80, musicLevel: 50,
 }
@@ -126,7 +131,7 @@ export function Settings({ prefs, update, stats, classicStats, variant, online }
   const previewLevel = !online && prefs.dialogue && prefs.voice ? prefs.voiceLevel / 100 : 0
   useEffect(() => setVoiceVolume(previewLevel), [previewLevel])
   useEffect(() => stopVoice, [])
-  const labels = { sound: '對局音效', music: '背景配樂', hints: '標示可走位置', motion: '動態效果', dialogue: '玄機子對話', voice: '玄機子語音' }
+  const labels = { sound: '對局音效', music: '背景配樂', hints: '標示可走位置', motion: '動態效果', dialogue: '玄機子對話', voice: '玄機子語音', autoFullscreen: '手機自動全螢幕' }
   const toggle = (key: keyof typeof labels) =>
     <button className="option" role="switch" aria-checked={prefs[key]} onClick={() => update({ ...prefs, [key]: !prefs[key] })}>
       {labels[key]} <span className="switch"/>
@@ -151,6 +156,9 @@ export function Settings({ prefs, update, stats, classicStats, variant, online }
       <p className="ensemble">古琴、古箏、琵琶、揚琴、洞簫、笛子、二胡、笙、堂鼓與木魚合奏</p>
       {toggle('hints')}
       {toggle('motion')}
+      {isPhone() && !isStandalone() && (canFullscreen() ?
+        toggle('autoFullscreen') :
+        <p className="ensemble">瀏覽器不支援全螢幕。使用 iPhone 時，可在 Safari 點「分享」→「加入主畫面」，以網頁 App 開啟。</p>)}
       <label>棋子畫質
         <select aria-label="棋子畫質" value={prefs.quality} onChange={e => update({ ...prefs, quality: e.target.value as Quality })}>
           <option value="auto">自動</option><option value="high">高畫質 3D</option>

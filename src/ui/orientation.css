@@ -1,0 +1,48 @@
+/* Keep the current components mounted while the phone is upright. This also
+   keeps the covered game from scrolling or animating behind the top layer. */
+.app[data-portrait=true] > :not(.rotation-gate) { display:none }
+dialog.rotation-gate[open] {
+  position:fixed; inset:0; margin:0; border:0; border-radius:0;
+  width:100%; max-width:none; height:100vh; height:100dvh; max-height:none;
+  box-shadow:none; animation:none; overflow:hidden; touch-action:none;
+  display:flex; flex-direction:column; align-items:center; justify-content:center;
+  gap:clamp(28px,6svh,68px); text-align:center; font-family:var(--serif);
+  padding:max(12px,env(safe-area-inset-top)) max(12px,env(safe-area-inset-right))
+    max(12px,env(safe-area-inset-bottom)) max(12px,env(safe-area-inset-left));
+  background:linear-gradient(#fff6de4d,#fff9e53d 42%,#00373333 74%),
+    url('/art/valley-portrait.webp') center/cover,#f5ead3;
+}
+dialog.rotation-gate::backdrop { background:#0b3235; backdrop-filter:none }
+.rotation-gate .cover-title { --size:min(68vw,43svh,390px); margin:0 }
+.rotation-gate h1 { filter:drop-shadow(0 2px 2px #fff5de) }
+.rotation-gate h1 img {
+  width:var(--size); filter:brightness(0) saturate(100%) invert(19%) sepia(20%) saturate(1432%) hue-rotate(122deg);
+}
+.rotation-gate h1 span { font-size:calc(var(--size)*.06); margin-top:6% }
+.rotation-gate .rotate-symbol {
+  position:relative; width:clamp(96px,28vw,154px); aspect-ratio:1; display:grid; place-items:center;
+  border:2px solid #f0d39a; border-radius:50%;
+  background:linear-gradient(135deg,#257563,#04463f 75%);
+  box-shadow:0 0 0 1px #855e27, inset 0 0 0 4px #09473d, inset 0 0 0 5px #eecf8f99, 0 5px 22px #04392d55;
+}
+.rotation-gate .rotate-symbol svg {
+  position:absolute; width:68%; height:68%; color:#fbe5ad; stroke-width:1.1;
+}
+.rotation-gate .rotate-symbol svg + svg {
+  width:39%; height:39%; color:#fff3db; stroke-width:1.65; transform:rotate(90deg);
+  animation:rotate-device 3s ease-in-out infinite;
+}
+@keyframes rotate-device {
+  0%,14%,100% { transform:rotate(0) }
+  50%,82% { transform:rotate(90deg) }
+}
+.still .rotation-gate svg + svg { animation:none }
+@media (prefers-reduced-motion:reduce) {
+  .rotation-gate .rotate-symbol svg + svg { animation:none }
+}
+.rotation-gate section {
+  padding:16px 22px 18px; border:1px solid #ecd097; border-radius:10px;
+  background:linear-gradient(135deg,#0f4e47f7,#043330ef); box-shadow:0 4px 17px #062e2444;
+}
+.rotation-gate h2 { font-size:clamp(22px,6.8vw,32px); letter-spacing:.14em; color:#ffe5a7 }
+.rotation-gate p { margin:7px 0 0; font-size:clamp(14px,4vw,18px); color:#fff7dc; text-wrap:balance }

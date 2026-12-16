@@ -12,22 +12,28 @@ export async function action(page,name) {
   await target.click()
 }
 
-export async function continuePortrait(page) {
-  // A resize while reviewing a game can reveal the hint behind a modal.
-  if (await page.locator('dialog[open]').count()) return
-  const dismiss = button(page,'繼續直向遊玩')
-  if (await dismiss.isVisible()) await dismiss.click()
+// A portrait phone can only resume by rotating. Desktop windows of the
+// same dimensions keep their usual controls.
+export async function turnLandscape(page) {
+  const {width,height} = page.viewportSize()
+  if (width >= height || !await page.evaluate(()=>navigator.maxTouchPoints > 0)) return
+  const gate = page.getByRole('dialog',{name:'請將手機橫放'})
+  await gate.waitFor()
+  assert.equal(await gate.locator('button').count(),0,'直向提示不可跳過')
+  await page.setViewportSize({width:height,height:width})
+  await gate.waitFor({state:'hidden'})
 }
 
 async function boardReady(page) {
   await page.locator('main .square').first().waitFor({state:'attached'})
   assert.ok(!await page.locator('.cover').isVisible(),'棋桌不應被封面遮住')
-  await continuePortrait(page)
+  await turnLandscape(page)
 }
 
 // Each test page is a new tab. Room invitations bypass the cover, even when
 // the user has never played on this device.
 export async function enter(page,mode = '電腦對戰') {
+  await turnLandscape(page)
   const cover = page.locator('.cover')
   if (new URL(page.url()).searchParams.has('room')) {
     await button(page,'加入房間').waitFor()

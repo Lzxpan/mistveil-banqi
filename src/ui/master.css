@@ -34,56 +34,37 @@
 .master-talk .end-talk,.master-talk .history { color:#f5d99c }
 .master-talk .replay-voice { color:var(--aqua) }
 .master-talk .answer+.answer { border-left:1px solid #b6dcbe42 }
-.status:has(.master-talk) .prompt { display:none }
 
-/* When there is a free margin, dock the conversation beside the opponent
-   without obscuring the last move, a threat or any of the 32 squares. */
-@media (min-width:1120px) and (min-height:571px) and (min-aspect-ratio:5/3) {
-  .status:has(.master-talk) .prompt { display:block }
-  .master-talk {
-    position:absolute; right:calc(100% + 20px); top:0;
-    width:min(250px,calc((100vw - 100cqw)/2 - 36px)); padding:9px;
-    border-radius:15px 3px 15px 15px;
-    box-shadow:0 6px 20px #031f2580,inset 0 0 0 3px #f4daa20c;
-    animation:unfold .24s ease-out;
-  }
-  .master-talk.choices { display:grid; grid-template-columns:1fr auto }
-  .master-talk .answer { min-height:40px; grid-column:1/-1; border:0; border-bottom:1px solid #b6dcbe42 }
-  .master-talk .answer span { display:block }
-  .master-talk .answer b { display:none }
-  .master-talk .history { justify-self:start }
-  .master-talk .quotation { line-height:1.65; padding:0 3px }
-  .master-talk.log { flex-wrap:wrap }
-  .master-talk.log .quotation { order:-1; flex-basis:100% }
-  .master-talk.log .end-talk { margin-left:auto }
+/* Passive captions live inside the board and never receive pointer events. */
+.float-note, .float-note * { pointer-events:none; user-select:none }
+.float-note {
+  position:absolute; z-index:12; inset:4% auto auto 50%; transform:translateX(-50%);
+  width:max-content; max-width:95%; padding:.32em .8em;
+  border:1px solid #e3c57f9e; border-radius:9px; background:#05252abb;
+  box-shadow:0 3px 9px #00181d40; color:#fff5d7; text-shadow:0 1px 4px #000;
+  font:600 clamp(18px,3cqw,22px)/1.35 var(--serif); text-align:center;
+  animation:note-fade 4s linear both;
 }
-@media (max-width:600px) and (orientation:portrait), (max-height:570px) and (orientation:landscape) {
-  .match .master-talk { font-size:13px; margin:0; min-width:0; line-height:1.2 }
-  .match .master-talk button { min-height:38px; min-width:34px; line-height:1.25 }
-  .match .master-talk .answer { min-width:40px }
-  .match .master-talk .quotation { white-space:normal; gap:4px }
-  .match .master-talk .quotation .lucide { display:none }
-  .match .sage .lucide { width:16px; padding:2px }
+.float-note .quotation { display:flex; align-items:center; min-width:0; padding:0 }
+.float-note span {
+  display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2;
+  max-height:2.7em; overflow:hidden; overflow-wrap:anywhere; text-wrap:pretty;
 }
-@media (max-height:570px) and (orientation:landscape) {
-  .match .master-talk { max-height:42px; width:min(440px,100%); font-size:clamp(13px,1.85vw,16px) }
-  .match .master-talk .answer { height:38px }
-  .match .master-talk .quotation span { display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2; overflow:hidden }
-  .match .master-talk.log .quotation { padding-inline:1px }
-  .match .status:has(.master-talk) { gap:6px }
-  .match .status:has(.master-talk) .turn { font-size:clamp(15px,2vw,19px) }
+.float-note .lucide { flex:none }
+@keyframes note-fade { 0%,100% { opacity:0 } 3.75%,93.75% { opacity:1 } }
+.table { position:relative }
+.table > .master-talk, .table > .threat-list {
+  position:absolute; top:18%; left:50%; transform:translateX(-50%); z-index:14;
+  width:min(94%,590px); margin:0; padding:10px; box-shadow:0 4px 24px #0007;
 }
-@media (prefers-reduced-motion:reduce) {
-  .master-talk,.thinking::before { animation:none }
+.master-talk:not(.line) button { min-width:38px; min-height:42px }
+.master-talk .answer span { display:block }
+.master-talk .answer b { display:none }
+.threat b { display:none }
+@media(max-width:760px) {
+  .master-talk .answer span { display:none }
+  .master-talk .answer b { display:block }
 }
-
-/* Anchor the board even as a quote, a move hint or a reply replaces the
-   previous line. Small landscape devices already have a fixed 44px rail. */
-@media (orientation:portrait), (min-height:571px) and (max-aspect-ratio:5/3), (min-height:571px) and (max-width:1119px) {
-  .match .table:has(.sage-name) .status > :is(.master-talk,.prompt) {
-    margin-top:0; min-height:42px; line-height:1.25; align-items:center;
-  }
-  .match .table:has(.sage-name) .status:not(:has(.master-talk)) .prompt {
-    display:flex; justify-content:center;
-  }
+@media(prefers-reduced-motion:reduce) {
+  .float-note, .thinking::before { animation:none }
 }
