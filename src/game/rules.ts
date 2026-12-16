@@ -1,6 +1,7 @@
 export const WIDTH = 8
 export const HEIGHT = 4
-export const WIN_SCORE = 3
+export const WIN_SCORE = 5
+// These paths only apply to games started before the single-seal rules.
 export const PATHS: [number[], number[]] = [[9, 20, 14, 2, 25, 12], [22, 11, 17, 29, 6, 19]]
 export const RANKS = ['king', 'guard', 'elephant', 'rook', 'horse', 'cannon', 'pawn'] as const
 
@@ -33,11 +34,12 @@ export type Result = {
 }
 export type Game = {
   variant?: Variant // Saves from before classic mode use the seals rules.
+  ruleset?: 'single5' | 'dual3' // Missing on historical dual-seal and classic games.
   board: Cell[]
   turn: Seat
   sides: [Side | null, Side | null]
   used: [Skill[], Skill[]]
-  seals: number[] // One position per path, empty in classic games.
+  seals: number[] // One active square, two on legacy paths, none in classic games.
   scores: [number, number]
   history: MoveRecord[]
   result: Result | null
@@ -45,8 +47,28 @@ export type Game = {
   repetitions?: Record<string, number>
 }
 
-// Only the host keeps the deck. The public board and move log reveal no future flips.
-export type Match = { game: Game, deck: Piece[] }
+// Only the host keeps the deck and any seal placements rolled back by undo.
+export type Match = { game: Game, deck: Piece[], pendingSeals?: number[] }
+
+export function isLegacy(game: Pick<Game, 'variant' | 'ruleset'>) {
+  return game.variant !== 'classic' && game.ruleset !== 'single5'
+}
+
+export function winScore(game: Pick<Game, 'variant' | 'ruleset'>) {
+  return isLegacy(game) ? 3 : WIN_SCORE
+}
+
+/** Draw uniformly across empty and covered squares together, never the one just taken. */
+export function sealCandidates(board: readonly Cell[], oldIndex: number): number[] {
+  const preferred: number[] = []
+  const revealed: number[] = []
+  for (let at = 0; at < board.length; at++) {
+    if (at === oldIndex) continue
+    if (isPiece(board[at])) revealed.push(at)
+    else preferred.push(at)
+  }
+  return preferred.length ? preferred : revealed
+}
 
 export const COUNTS: Record<Rank, number> = {
   king: 1, guard: 2, elephant: 2, rook: 2, horse: 2, cannon: 2, pawn: 5,
@@ -73,7 +95,14 @@ function randomFraction(): number {
   return globalThis.crypto.getRandomValues(new Uint32Array(1))[0]! / 2 ** 32
 }
 
-export function createMatch(first: Seat = 0, rng: () => number = randomFraction, variant: Variant = 'seals'): Match {
+function drawIndex(length: number, rng: () => number) {
+  const n = rng()
+  if (!(n >= 0 && n < 1)) throw new RangeError('亂數必須介於 0（含）與 1（不含）之間')
+  return Math.floor(n * length)
+}
+
+export function createMatch(first: Seat = 0, rng: () => number = randomFraction, variant: Variant = 'seals',
+  ruleset: Game['ruleset'] = 'single5'): Match {
   const deck: Piece[] = []
   for (const side of ['red', 'black'] as const) {
     for (const rank of RANKS) {
@@ -81,17 +110,16 @@ export function createMatch(first: Seat = 0, rng: () => number = randomFraction,
     }
   }
   for (let i = deck.length - 1; i > 0; i--) {
-    const n = rng()
-    if (!(n >= 0 && n < 1)) throw new RangeError('亂數必須介於 0（含）與 1（不含）之間')
-    const j = Math.floor(n * (i + 1))
+    const j = drawIndex(i + 1, rng)
     const tmp = deck[i]!
     deck[i] = deck[j]!
     deck[j] = tmp
   }
   const game: Game = {
-    variant, board: Array<Cell>(WIDTH * HEIGHT).fill('hidden'),
+    variant, ...(variant === 'seals' && { ruleset }), board: Array<Cell>(WIDTH * HEIGHT).fill('hidden'),
     turn: first, sides: [null, null], history: [], result: null, quiet: 0,
-    used: [[], []], seals: variant === 'classic' ? [] : PATHS.map(path => path[0]!), scores: [0, 0],
+    used: [[], []], scores: [0, 0],
+    seals: variant === 'classic' ? [] : ruleset === 'dual3' ? PATHS.map(path => path[0]!) : [drawIndex(WIDTH * HEIGHT, rng)],
   }
   game.repetitions = { [positionKey(game)]: 1 }
   return { game, deck }
@@ -210,7 +238,7 @@ export function legalActions(game: Game, includeSkills = true): Action[] {
 }
 
 function outcome(game: Game, deck: Piece[], last: Seat, occurrences: number): Result | null {
-  if (game.variant !== 'classic' && game.scores[last] >= WIN_SCORE) return { winner: last, reason: 'seals' }
+  if (game.variant !== 'classic' && game.scores[last] >= winScore(game)) return { winner: last, reason: 'seals' }
   const side = game.sides[game.turn]
   if (!deck.some(p => p.side === side) && !game.board.some(p => isPiece(p) && p.side === side)) {
     return { winner: last, reason: 'elimination' }
@@ -221,7 +249,7 @@ function outcome(game: Game, deck: Piece[], last: Seat, occurrences: number): Re
   return null
 }
 
-export function applyAction(match: Match, action: Action): Match {
+export function applyAction(match: Match, action: Action, rng: () => number = randomFraction): Match {
   const previous = match.game
   if (previous.result) throw new Error('對局已結束')
   if (!action || typeof action !== 'object' || Array.isArray(action)) throw new Error('無效的操作')
@@ -280,7 +308,8 @@ export function applyAction(match: Match, action: Action): Match {
     // Only the moving, revealed piece can claim a seal, never the swapped hidden piece.
     const seal = seals.indexOf(to)
     if (seal !== -1) {
-      seals[seal] = nextSeal(seal, to)
+      if (isLegacy(previous)) seals[seal] = nextSeal(seal, to)
+      else seals.length = 0
       scores[seat]++
       move.claimed = to
     }
@@ -295,9 +324,18 @@ export function applyAction(match: Match, action: Action): Match {
   const counts: Record<string, number> = reset ? {} : previous.repetitions ?? { [positionKey(previous)]: 1 }
   const occurrences = (counts[key] ?? 0) + 1
   const game: Game = {
-    variant, board, sides, turn, used, seals, scores, quiet, history: [...previous.history, move], result: null,
+    variant, ...(previous.ruleset && { ruleset: previous.ruleset }),
+    board, sides, turn, used, seals, scores, quiet, history: [...previous.history, move], result: null,
     repetitions: { ...counts, [key]: occurrences },
   }
   game.result = outcome(game, deck, seat, occurrences)
-  return { game, deck }
+  let pending = match.pendingSeals
+  if (move.claimed != null && !game.result && game.ruleset === 'single5') {
+    const choices = sealCandidates(board, move.claimed)
+    const saved = pending?.[0]
+    // An alternative line after undo can make a prior destination ineligible.
+    seals.push(saved != null && choices.includes(saved) ? saved : choices[drawIndex(choices.length, rng)]!)
+    pending = pending?.slice(1)
+  }
+  return pending?.length ? { game, deck, pendingSeals: pending } : { game, deck }
 }

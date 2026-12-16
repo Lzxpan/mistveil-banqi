@@ -5,7 +5,7 @@ import { once } from 'node:events'
 import { existsSync } from 'node:fs'
 import { chromium } from 'playwright-core'
 import { applyAction, createMatch } from '../src/game/rules.ts'
-import { readSave, waitForSave } from './progress.mjs'
+import { readSave, sealDuel, waitForSave } from './progress.mjs'
 import { action, button, click, more, enter, reloadBoard } from './navigation.mjs'
 
 const port = process.env.TEST_PORT || 3523
@@ -46,14 +46,14 @@ async function snapshot(page,name,viewport = desktop,fullPage = true) {
 const flip = at => ({type:'flip',at})
 const move = (from,to) => ({type:'move',from,to})
 function fixture(variant,pieces,actions) {
-  const match = createMatch(0,()=>0.4,variant)
+  const match = createMatch(0,()=>0.4,variant,'dual3')
   const draws = pieces.map(([side,rank])=>{
     const i = match.deck.findIndex(piece=>piece.side === side && piece.rank === rank)
     assert.ok(i >= 0)
     return match.deck.splice(i,1)[0]
   })
   match.deck.push(...draws.reverse())
-  return actions.reduce(applyAction,match)
+  return actions.reduce((m,a)=>applyAction(m,a),match)
 }
 
 function threatPosition(ply) {
@@ -64,6 +64,7 @@ function threatPosition(ply) {
     flip(0),flip(11),flip(1),flip(9),flip(22),move(1,9),flip(21),move(21,22),flip(20),flip(12),
   ].slice(0,ply))
   delete match.game.variant // pre-variant saves must retain seals mode
+  delete match.game.ruleset
   return match
 }
 function nearDraw() {
@@ -326,16 +327,32 @@ async function checkLandscape(page) {
 async function sealHints(page) {
   await rollFirst(page)
   const board = page.locator('main')
-  await click(board,'B2 → E3')
-  await board.locator('.route-next[data-at="20"]').getByText('尚未生效').waitFor()
-  await snapshot(page,'future-seal',phone)
-  await square(page,9).click()
-  await page.getByText(/B2 已翻開，尚未奪印.*要從別格走入/).waitFor()
+  const opening = (await readSave(page)).current.match.game
+  assert.equal(opening.ruleset,'single5')
+  assert.equal(opening.seals.length,1)
+  const [at] = opening.seals
+  const coordinate = 'ABCDEFGH'[at%8] + (1+Math.floor(at/8))
+  assert.equal(await board.locator('.sealed').getAttribute('data-at'),String(at))
+  await board.locator('.current-seal strong').filter({hasText:'靈印 ' + coordinate}).waitFor()
+  assert.equal(await board.locator('.seal-routes button,.route-next,.next-seal').count(),0)
+  assert.equal(await board.locator('.scores .jewel').count(),10)
+  await board.locator('.scores').first().click()
+  const guide = page.locator('dialog .guide')
+  await guide.getByText(/先奪五印/).waitFor()
+  assert.doesNotMatch(await guide.innerText(),/三印|兩枚靈印|B2 → E3/)
+  await click(page,'關閉')
+  await square(page,at).click()
+  await page.getByText(new RegExp(coordinate+' 已翻開，尚未奪印.*要從別格走入')).waitFor()
   await snapshot(page,'seal-hint',phone)
   const played = await waitForSave(page,s=>s.current.match.game.history.length === 2)
   assert.equal(played.current.match.game.scores[0],0)
-  assert.deepEqual(played.current.match.game.history[0].action,flip(9))
+  assert.deepEqual(played.current.match.game.history[0].action,flip(at))
   await myTurn(page)
+
+  await loadPosition(page,fixture('seals',[],[]))
+  await click(board,'B2 → E3')
+  await board.locator('.route-next[data-at="20"]').getByText('尚未生效').waitFor()
+  await snapshot(page,'future-seal',phone)
 
   // With E3 covered, only a swap can take the third seal. Revealing a rook
   // there allows two captures instead. Previewing either must consume no turn.
@@ -382,6 +399,34 @@ async function sealHints(page) {
     assert.deepEqual(await readSave(page),before)
   }
   console.log('✔ 未生效印格與首次翻印說明、舊局相容、第三印移形／吃子／踏風來源及落點預覽')
+
+  await loadPosition(page,sealDuel())
+  assert.equal(await board.locator('.scores .jewel.lit').count(),8)
+  await click(board,'對手已有四枚靈印，再奪一印即勝')
+  await page.getByRole('region',{name:'第五印威脅'}).waitFor()
+  await previewThreat(page,'對手黑車 B2 → A2，走棋可奪印',9,8)
+  await checkLandscape(page)
+  await page.keyboard.press('Escape')
+  await square(page,0).click()
+  await square(page,8).click()
+  const modal = page.locator('dialog')
+  await modal.getByText(/我方集齊五枚靈印/).waitFor()
+  const win = await readSave(page)
+  assert.equal(win.stats.normal.win,1)
+  assert.equal(win.dualStats.normal.win,0)
+  assert.deepEqual(win.previous.game,sealDuel(true).game)
+  await click(page,'回看棋譜')
+  await modal.locator('.replay-title').filter({hasText:/5 比 4/}).waitFor()
+  assert.equal(await modal.locator('.sealed,.current-seal,.route-next').count(),0)
+  await click(page,'回到開局')
+  const locations = [8,8,8,1,1,1,0,9,8,1,0,9,8]
+  for (const [i,active] of locations.entries()) {
+    assert.equal(await modal.locator('.sealed').getAttribute('data-at'),String(active),'第 '+i+' 手的印格')
+    assert.equal(await modal.locator('.seal-routes button,.route-next,.next-seal').count(),0)
+    await click(page,'下一步')
+  }
+  assert.equal(await modal.locator('.sealed,.current-seal').count(),0)
+  console.log('✔ 五印新局單一亮格、無預告、4 比 4 威脅與決勝、獨立戰績、逐手回放印格')
 }
 
 async function audioSettings() {

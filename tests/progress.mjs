@@ -48,7 +48,7 @@ const moves = [
   flip(21), flip(22), flip(6), move(21,22), flip(14), flip(1), move(6,14), flip(2), move(1,2),
 ]
 function position(ply, first = 0) {
-  const match = createMatch(first, () => 0.4)
+  const match = createMatch(first, () => 0.4, 'seals', 'dual3')
   const draws = [
     ['red','rook'], ['black','king'], ['black','rook'], ['black','rook'], ['red','pawn'],
     ['red','horse'], ['black','pawn'], ['red','rook'], ['black','pawn'],
@@ -58,7 +58,26 @@ function position(ply, first = 0) {
     return match.deck.splice(at,1)[0]
   })
   match.deck.push(...draws.reverse())
-  return moves.slice(0,ply).reduce(applyAction,match)
+  return moves.slice(0,ply).reduce((m,a)=>applyAction(m,a),match)
+}
+
+// Both rooks have taken four seals and can step into A2. The first eight
+// legal placements are fixed here; there must be no tenth square after 5:4.
+export function sealDuel(win = false) {
+  const match = createMatch(0,()=>.25)
+  const draws = [['red','rook'],['black','pawn'],['black','rook'],['red','pawn']].map(([side,rank])=>{
+    const i = match.deck.findIndex(p=>p.side === side && p.rank === rank)
+    return match.deck.splice(i,1)[0]
+  })
+  match.deck.push(...draws.reverse())
+  match.pendingSeals = [1,0,9,8,1,0,9,8]
+  const actions = [flip(0),flip(8),move(0,8),flip(9),flip(1),move(9,1),
+    move(8,0),move(1,9),move(0,8),move(9,1),move(8,0),move(1,9)]
+  if (win) actions.push(move(0,8))
+  const result = actions.reduce((m,a)=>applyAction(m,a,()=>assert.fail('Unexpected seal draw')),match)
+  assert.deepEqual(result.game.scores,[win ? 5 : 4,4])
+  assert.deepEqual(result.game.seals,win ? [] : [8])
+  return result
 }
 
 const port = process.env.TEST_PORT || 3521
@@ -231,8 +250,9 @@ async function formalGame(context) {
   assert.equal(win.previous.level,'hard')
   assert.deepEqual(win.previous.dice,played.dice)
   assert.deepEqual(win.previous.game,position(15).game)
-  assert.equal(win.stats.hard.win,1)
-  assert.equal(win.stats.normal.win,0)
+  assert.equal(win.dualStats.hard.win,1)
+  assert.equal(win.dualStats.normal.win,0)
+  assert.equal(win.stats.hard.win,0)
   await click(page,'再戰一局')
   await checkPicker(page,'中階')
   await button(await more(page),'上一局棋譜').waitFor()
@@ -264,6 +284,9 @@ async function formalGame(context) {
   assert.ok(await replay.isVisible())
   await click(page,'關閉')
   await action(page,'對局設定')
+  assert.equal(await button(replay,'五印制').getAttribute('aria-pressed'),'true')
+  await replay.locator('.stats[data-category=hard]').filter({hasText:'0 勝'}).waitFor()
+  await click(replay,'舊版三印')
   assert.equal(await replay.locator('.stats[data-category]').count(),5)
   await replay.locator('.stats[data-category=hard]').filter({hasText:/1 勝.*100%/}).waitFor()
   await snapshot(page,'stats-mobile',phone)
@@ -359,11 +382,13 @@ async function staleWrites(context) {
   await b.close()
 
   // Both pages submit the winning move against the very same revision.
-  await setupBoard(a,14)
+  await accessSave(a,{opening:false,match:sealDuel(),dice:settledDice(0)})
+  await reloadBoard(a)
+  await myTurn(a)
   const other = await openPage(context,'繼續對局')
   const both = [a,other]
   const before = await readSave(a)
-  for (const at of [1,2]) await Promise.all(both.map(p=>square(p,at).click()))
+  for (const at of [0,8]) await Promise.all(both.map(p=>square(p,at).click()))
   const stale = await Promise.race(both.map(async p=>{
     await button(p,'載入最新進度').waitFor()
     return p
@@ -376,7 +401,8 @@ async function staleWrites(context) {
   const settled = await readSave(stale)
   assert.equal(settled.current.revision,before.current.revision + 1)
   assert.equal(settled.stats.normal.win,1)
-  assert.deepEqual(settled.previous.game,position(15).game)
+  assert.deepEqual(settled.previous.game,sealDuel(true).game)
+  assert.equal(settled.dualStats.normal.win,0)
   await winner.close()
   await reloadBoard(stale)
   await result.waitFor()
@@ -384,14 +410,16 @@ async function staleWrites(context) {
 
   // Retry the same game ID with a current revision to exercise the result
   // ledger independently of the stale-revision guard.
-  await setupBoard(stale,14,settled.current.dice)
-  for (const at of [1,2]) await square(stale,at).click()
+  await accessSave(stale,{opening:false,match:sealDuel(),dice:settled.current.dice})
+  await reloadBoard(stale)
+  await myTurn(stale)
+  for (const at of [0,8]) await square(stale,at).click()
   await result.waitFor()
   const retry = await readSave(stale)
   assert.equal(retry.current.id,settled.current.id)
   assert.equal(retry.current.revision,settled.current.revision + 1)
   assert.deepEqual(retry.stats,settled.stats)
-  console.log('✔ 無廣播時 A1／H4 舊寫入遭拒、保留未送達招式、雙頁同時奪第三印只結算一次')
+  console.log('✔ 無廣播時 A1／H4 舊寫入遭拒、保留未送達招式、雙頁同時奪第五印只結算一次')
 }
 
 async function migration(context) {
@@ -411,8 +439,9 @@ async function migration(context) {
   assert.equal(imported.current.legacy,true)
   assert.deepEqual(imported.current.match,old.match)
   assert.deepEqual(imported.current.dice,old.dice)
-  assert.deepEqual(imported.stats.legacy,totals.ai)
-  assert.deepEqual(imported.stats.online,totals.online)
+  assert.deepEqual(imported.dualStats.legacy,totals.ai)
+  assert.deepEqual(imported.dualStats.online,totals.online)
+  assert.equal(imported.stats.online.win,0)
   await page.evaluate(()=>{
     localStorage.setItem('mist-game-v1','null')
     localStorage.setItem('mist-scores-v1','null')
@@ -424,8 +453,8 @@ async function migration(context) {
   await click(page,'確認認輸')
   await page.getByRole('dialog',{name:'惜敗'}).waitFor()
   const after = await readSave(page)
-  assert.equal(after.stats.legacy.lose,2)
-  assert.equal(after.stats.easy.lose,0)
+  assert.equal(after.dualStats.legacy.lose,2)
+  assert.equal(after.dualStats.easy.lose,0)
   assert.equal(after.previous.level,null)
   await click(page,'再戰一局')
   await button(page,'開始擲骰').waitFor()
@@ -455,6 +484,12 @@ async function unavailable(context) {
   await blocked.locator('.save-warning').filter({hasText:/無法儲存正式進度.*重新整理將失去練習進度/}).waitFor()
   await button(blocked,'開始擲骰').waitFor()
   await snapshot(blocked,'storage-error',phone)
+  for (const [width,height] of [[427,240],[640,360],[844,390],[850,240],[1366,768]]) {
+    await blocked.setViewportSize({width,height})
+    const picker = await blocked.locator('.difficulty-picker').boundingBox()
+    const banner = await blocked.locator('.save-warning').boundingBox()
+    assert.ok(picker.y + picker.height <= banner.y, width + 'px 儲存警告不得遮住難度選擇')
+  }
   console.log('✔ 寫入失敗完整回滾並保留為練習，儲存完全停用時顯示警示')
 }
 

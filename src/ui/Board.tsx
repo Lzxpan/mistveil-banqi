@@ -1,9 +1,10 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react'
-import { HEIGHT, WIDTH, glyph, isPiece, nextSeal, type Game } from '../game/rules.ts'
+import { HEIGHT, WIDTH, glyph, isLegacy, isPiece, nextSeal, type Game } from '../game/rules.ts'
 import { position, sideName } from '../game/table.ts'
 import type { Threat } from './Variants.tsx'
 import { playSound } from '../audio.ts'
 import { JadeLayer, type Quality } from './JadeLayer.tsx'
+import { travelTime } from '../game/motion.ts'
 import './seals.css'
 
 export type { Quality }
@@ -42,13 +43,23 @@ interface Props {
 }
 const empty: number[] = []
 export function Board({ game, chosen, options = empty, sources = empty, onCell, mini, children, overlay, threat, onPreview, quality = 'auto', motion = true }: Props) {
-  const [focus, setFocus] = useState(0)
   const [preview, setPreview] = useState<number | null>(null)
   const rolling = !!children
-  const destinations = useMemo(() => game.seals.map((at, path) => nextSeal(path, at)), [game.seals])
+  const legacy = isLegacy(game)
+  const destinations = useMemo(() => legacy ? game.seals.map((at, path) => nextSeal(path, at)) : empty, [game.seals, legacy])
   // Chat, audio and HUD timers can update without reconciling 32 squares.
   const dispatch = useRef(onCell)
   useLayoutEffect(() => { dispatch.current = onCell }, [onCell])
+  // The pressed rim acknowledges contact before the click, IndexedDB write or
+  // network reply. It never moves a counter or exposes a hidden face.
+  const pressed = useRef<{ button: HTMLButtonElement, timer: number } | null>(null)
+  function unpress() {
+    if (!pressed.current) return
+    clearTimeout(pressed.current.timer)
+    delete pressed.current.button.dataset.press
+    pressed.current = null
+  }
+  useEffect(() => unpress, [])
   const disabled = !onCell
   useEffect(() => { if (threat) setPreview(null) }, [threat])
   // Replay follows the selected route through time. On the live board a move ends the preview.
@@ -72,11 +83,11 @@ export function Board({ game, chosen, options = empty, sources = empty, onCell, 
     const to = a?.type === 'move' ? a.to : a?.at
     const second = a?.type === 'flip' ? a.second : undefined
     const magic = a?.type === 'move' ? a.skill : second != null ? 'double' : null
-    const travel = magic === 'swap' ? 380 : magic === 'diagonal' ? 270 : last?.captured ? 290 : 250
+    const travel = travelTime(last, motion)
     return <div className="grid" inert={rolling}>
       {game.board.map((cell, i) => {
-        const seal = game.seals.includes(i)
-        const currentSeal = preview != null && game.seals[preview] === i
+        const seal = !rolling && game.seals.includes(i)
+        const currentSeal = legacy && preview != null && game.seals[preview] === i
         const nextSpot = preview != null && destinations[preview] === i
         const moved = i === to || i === second
         const target = options.includes(i)
@@ -93,7 +104,18 @@ export function Board({ game, chosen, options = empty, sources = empty, onCell, 
         const style = { '--travel': travel + 'ms', '--dx': origin % 8 - i % 8, '--dy': Math.floor(origin / 8) - Math.floor(i / 8) } as CSSProperties
         return <button type="button" className={classes} key={i} aria-label={position(i) + ' ' + description + (seal ? ' 靈印' : '') + (target ? ' 可選' : '') + (nextSpot ? ' 下一印，尚未生效' : '') + (marker ? ' 對手威脅' + marker : '')}
           data-at={i} disabled={mini} aria-disabled={disabled} aria-pressed={active} onClick={() => dispatch.current?.(i)}
-          tabIndex={!mini && i === focus ? 0 : -1} onFocus={() => setFocus(i)}
+          onPointerDown={e => {
+            if (!e.isPrimary || e.button !== 0 || disabled) return
+            unpress()
+            e.currentTarget.dataset.press = 'true'
+            pressed.current = { button: e.currentTarget, timer: window.setTimeout(unpress, 140) }
+          }} onPointerCancel={unpress}
+          tabIndex={!mini && i === 0 ? 0 : -1} onFocus={e => {
+            // Roving focus without a separate React render of all 32 cells on every touch.
+            const previous = e.currentTarget.parentElement?.querySelector<HTMLElement>('.square[tabindex="0"]')
+            if (previous) previous.tabIndex = -1
+            e.currentTarget.tabIndex = 0
+          }}
           onKeyDown={e => {
             const delta: Record<string, number> = { ArrowLeft: -1, ArrowRight: 1, ArrowDown: 8, ArrowUp: -8 }
             if (delta[e.key]) {
@@ -123,8 +145,8 @@ export function Board({ game, chosen, options = empty, sources = empty, onCell, 
       })}
       {!mini && quality !== 'low' && <JadeLayer key={quality} quality={quality} game={game} chosen={chosen} motion={motion}/>}
     </div>
-  }, [game, rolling, preview, destinations, chosen, options, sources, threat, mini, disabled, focus, quality, motion])
-  const board = <div className={'wood with-axes' + (mini ? ' mini' : '')} aria-label="暗棋棋盤">
+  }, [game, legacy, rolling, preview, destinations, chosen, options, sources, threat, mini, disabled, quality, motion])
+  const board = <div className={'wood with-axes' + (mini ? ' mini' : '') + (motion ? '' : ' still')} aria-label="暗棋棋盤">
     <div className="filigree"><Corner/><Corner/><Corner/><Corner/></div>
     <div className="board-files" aria-hidden="true">{files.map(f => <span key={f}>{f}</span>)}</div>
     <div className="board-ranks" aria-hidden="true">{ranks.map(r => <span key={r}>{r}</span>)}</div>
@@ -134,7 +156,10 @@ export function Board({ game, chosen, options = empty, sources = empty, onCell, 
   </div>
   return <>
     {board}
-    {!rolling && game.variant !== 'classic' && <div className="seal-routes" role="group" aria-label="靈印移動路線">
+    {!rolling && !legacy && game.seals.length > 0 && <div className="seal-routes current-seal">
+      <strong><Jewel lit/>靈印 {position(game.seals[0])}</strong>
+    </div>}
+    {!rolling && legacy && game.variant !== 'classic' && <div className="seal-routes" role="group" aria-label="靈印移動路線">
       <span>看下一印</span>
       {game.seals.map((at, path) =>
         <button key={path} type="button" aria-pressed={preview === path}

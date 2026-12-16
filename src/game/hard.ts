@@ -1,6 +1,7 @@
 import {
   WIDTH,
-  WIN_SCORE,
+  winScore,
+  isLegacy,
   applyAction,
   canCapture,
   isPiece,
@@ -15,6 +16,7 @@ import {
   type Rank,
   type Seat,
 } from './rules.ts'
+import { moveOutcomes } from './search.ts'
 
 type Move = Extract<Action, { type: 'move' }>
 type Flip = Extract<Action, { type: 'flip' }>
@@ -28,7 +30,7 @@ const VALUE: Record<Rank, number> = {
   cannon: 365,
   pawn: 100,
 }
-const SEALS = [0, 1050, 2450]
+const SEALS = [0, 1050, 2450, 4100, 6050]
 const dist = (a: number, b: number) =>
   Math.abs((a % WIDTH) - (b % WIDTH)) + Math.abs(Math.floor(a / WIDTH) - Math.floor(b / WIDTH))
 
@@ -43,7 +45,7 @@ function reveals(game: Game, rng: () => number): Flip[] {
     let score = rng()
     game.seals.forEach((s, i) => {
       score += s === at ? 100 : dist(at, s) === 1 ? 8 : 0
-      if (dist(at, nextSeal(i, s)) === 1) score += 4
+      if (isLegacy(game) && dist(at, nextSeal(i, s)) === 1) score += 4
     })
     game.board.forEach((p, from) => {
       if (!isPiece(p)) return
@@ -107,7 +109,7 @@ function moves(game: Game, root = false): Move[] {
     if (swap) {
       const squares = root ? skillTargets(game, from, 'swap') : game.seals.filter((at) => game.board[at] === 'hidden')
       for (const to of squares) {
-        if (!root || game.scores[1 - game.turn] === 2 || game.seals.some((s) => dist(to, s) <= 1)) {
+        if (!root || game.scores[1 - game.turn] === winScore(game) - 1 || game.seals.some((s) => dist(to, s) <= 1)) {
           add({ type: 'move', from, to, skill: 'swap' })
         }
       }
@@ -213,14 +215,14 @@ function evaluate({ game, deck }: Match, initiative = true): number {
         const s = game.seals[i]!
         const near = dist(from, s)
         value += Math.max(0, 4 - near) * 15 + (near === 1 ? 85 : 0)
-        if (dist(from, nextSeal(i, s)) === 1) value += 36
+        if (isLegacy(game) && dist(from, nextSeal(i, s)) === 1) value += 36
       }
       if (!game.used[seat].includes('diagonal'))
         destinations.push(...skillTargets(ours ? game : { ...game, turn: enemy }, from, 'diagonal'))
       if ((canTrade && !game.used[seat].includes('swap')) || destinations.some((to) => game.seals.includes(to))) {
-        if (ours && initiative && game.scores[me] === WIN_SCORE - 1) return WIN
+        if (ours && initiative && game.scores[me] === winScore(game) - 1) return WIN
         if (ours) immediate = Math.max(immediate, 850)
-        else counter = Math.max(counter, game.scores[enemy] === WIN_SCORE - 1 ? 1200 : 500)
+        else counter = Math.max(counter, game.scores[enemy] === winScore(game) - 1 ? 1200 : 500)
       }
     }
     for (const to of destinations) {
@@ -248,11 +250,13 @@ function evaluate({ game, deck }: Match, initiative = true): number {
 // A fixed node limit replaces the wall clock for deterministic strength tests.
 export function chooseHard(game: Game, deck: Piece[], rng: () => number, nodes?: number): Action {
   const classic = game.variant === 'classic'
-  const critical = !classic && game.scores.includes(2)
+  const critical = !classic && game.scores.includes(winScore(game) - 1)
   const deadline = nodes == null ? performance.now() + (critical || !deck.length ? 4300 : 1350) : 0
   if (!game.sides[game.turn]) {
-    // C2 and F3 each control a current and a subsequent seal.
-    const starts = (classic ? [10, 11, 12, 13, 18, 19, 20, 21] : [10, 21]).filter((at) => game.board[at] === 'hidden')
+    // Start beside the live seal. Only a legacy board has predictable routes.
+    const squares = classic ? [10, 11, 12, 13, 18, 19, 20, 21] : isLegacy(game) ? [10, 21]
+      : game.board.flatMap((_, i) => dist(i, game.seals[0]!) === 1 ? [i] : [])
+    const starts = squares.filter((at) => game.board[at] === 'hidden')
     if (!starts.length) throw new Error('沒有合法著法')
     return { type: 'flip', at: starts[Math.floor(rng() * starts.length)]! }
   }
@@ -261,13 +265,14 @@ export function chooseHard(game: Game, deck: Piece[], rng: () => number, nodes?:
   let alternatives: { action: Action; outcomes: Match[]; bonus: number }[] = []
   const last = game.history.at(-2)?.action
   for (const action of moves(game, true)) {
-    const child = applyAction(root, action)
+    const outcomes = moveOutcomes(root, action)
+    const child = outcomes[0]!
     if (child.game.result?.winner === game.turn) return action
     const undo = last?.type === 'move' && last.from === action.to && last.to === action.from
     const repeat = game.repetitions?.[positionKey(child.game)]
     // Winning the tempo now matters more than a hypothetical swap later.
     const tempo = game.seals.includes(action.to) ? 185 : action.skill === 'swap' ? -160 : 0
-    alternatives.push({ action, outcomes: [child], bonus: tempo - (undo ? 20 : 0) - (repeat ? 34 : 0) })
+    alternatives.push({ action, outcomes, bonus: tempo - (undo ? 20 : 0) - (repeat ? 34 : 0) })
   }
   for (const action of reveals(game, rng)) {
     const outcomes = samples.map((deck) => applyAction({ game: root.game, deck }, action))
@@ -275,9 +280,9 @@ export function chooseHard(game: Game, deck: Piece[], rng: () => number, nodes?:
   }
   if (!alternatives.length) throw new Error('沒有合法著法')
   const enemy = { ...game, turn: (1 - game.turn) as Seat }
-  if (!classic && game.scores[enemy.turn] === WIN_SCORE - 1 && canClaim(enemy)) {
+  if (!classic && game.scores[enemy.turn] === winScore(game) - 1 && canClaim(enemy)) {
     const defenses = alternatives.filter(({ action, outcomes }) =>
-      action.type === 'move' ? !canClaim(outcomes[0]!.game) : guaranteedFlip(enemy, deck, action),
+      action.type === 'move' ? outcomes.every(({ game }) => !canClaim(game)) : guaranteedFlip(enemy, deck, action),
     )
     if (defenses.length) alternatives = defenses
   }
@@ -323,8 +328,11 @@ export function chooseHard(game: Game, deck: Piece[], rng: () => number, nodes?:
     for (const move of moves(g)) {
       alpha = Math.max(alpha, best)
       if (alpha >= beta) break
-      const child = applyAction(match, move)
-      best = Math.max(best, -search(child, depth - 1, -beta, -alpha))
+      const children = moveOutcomes(match, move, 6)
+      const value = children.length === 1
+        ? -search(children[0]!, depth - 1, -beta, -alpha)
+        : -children.reduce((sum, child) => sum + search(child, depth - 1, -Infinity, Infinity), 0) / children.length
+      best = Math.max(best, value)
     }
     if (key && best > initial && best < beta && cache.size < 16000) cache.set(key, best)
     return best

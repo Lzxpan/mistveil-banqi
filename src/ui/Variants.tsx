@@ -1,8 +1,8 @@
 import { Check } from 'lucide-react'
 import { playSound } from '../audio.ts'
-import { isPiece, type Game, type Variant } from '../game/rules.ts'
+import { isLegacy, isPiece, type Game, type Variant } from '../game/rules.ts'
 import { position, sideName, spells } from '../game/table.ts'
-import type { thirdSealThreats } from '../game/threats.ts'
+import type { winningSealThreats } from '../game/threats.ts'
 
 export const variants = { seals: '奪印之戰', classic: '經典暗棋' }
 export function VariantPicker({ value, change, disabled, label = '選擇玩法' }: {
@@ -17,13 +17,14 @@ export function VariantPicker({ value, change, disabled, label = '選擇玩法' 
   </div>
 }
 
-export type Threat = ReturnType<typeof thirdSealThreats>[number]
+export type Threat = ReturnType<typeof winningSealThreats>[number]
 
 export function ThreatList({ game, lines, selected, choose }: {
   game: Game, lines: Threat[], selected?: Threat, choose: (line: Threat) => void,
 }) {
-  return <div id="threat-list" className="threat-list" role="region" aria-label="第三印威脅">
-    <strong>{lines.length ? '第三印威脅 · ' + lines.length : '目前沒有可直接奪印的走法'}</strong>
+  const title = isLegacy(game) ? '第三印威脅' : '第五印威脅'
+  return <div id="threat-list" className="threat-list" role="region" aria-label={title}>
+    <strong>{lines.length ? title + ' · ' + lines.length : '目前沒有可直接奪印的走法'}</strong>
     {lines.length > 0 && <div className="threat-lines">
       {lines.map(line => {
         const piece = game.board[line.from]

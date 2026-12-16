@@ -1,6 +1,6 @@
 // Create a self-contained file for a desktop with no server or network.
 // The authoritative multiplayer server remains part of the full package.
-import { readFileSync, writeFileSync } from 'node:fs'
+import { readFileSync, writeFileSync, readdirSync } from 'node:fs'
 import { extname } from 'node:path'
 import { sayings } from '../src/game/sayings.ts'
 const text = name => readFileSync(name, 'utf8')
@@ -31,10 +31,17 @@ const voices = Object.entries(sayings).flatMap(([cue, lines]) => lines.map((_, i
   const key = cue + index
   return `<script type="audio/mpeg" id="voice-${key}">${embed('/voice/a3/' + key + '.mp3')}</script>`
 })).join('')
+// These assets are looked up by validated catalogue ID at runtime, so they
+// do not appear as literals in the JS bundle. Keep them individually addressable.
+const assets = ['art/valley.webp', ...['art/players', 'art/realms', 'voice/samples'].flatMap(dir =>
+  readdirSync('dist/' + dir).filter(f => /\.(?:webp|mp3)$/.test(f)).map(file => dir + '/' + file)
+)].map(path => `<script type="${mime[extname(path)]}" id="asset-${path}">${embed('/' + path)}</script>`).join('')
 const notices = text('dist/THIRD_PARTY.txt') + '\n' + text('dist/fonts/wenkai-LICENSE.txt')
 html = html.replace(/<link rel="preload"[^>]+>/g, '')
   .replace('/mark.svg', embed)
   .replace(js[0], () => '<script type="module">' + script + '</script>')
   .replace(css[0], () => '<style>:root{' + images + '}' + styles + '</style>')
-  .replace('</body>', () => voices + '<script type="text/plain" id="licenses">' + notices + '</script></body>')
-writeFileSync('MistBanqi.html', html)
+  .replace('</body>', () => voices + assets + '<script type="text/plain" id="licenses">' + notices + '</script></body>')
+if (process.argv.includes('--preview')) {
+  writeFileSync('Mistveil-2.0-preview.html', html.replace('<html ', '<html data-preview="atelier" '))
+} else writeFileSync('MistBanqi.html', html)

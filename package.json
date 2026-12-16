@@ -1,7 +1,7 @@
 {
   "name": "mist-banqi",
   "private": true,
-  "version": "1.8.0",
+  "version": "2.0.0-preview.1",
   "type": "module",
   "engines": {
     "node": ">=22.18"
@@ -23,7 +23,10 @@
     "test:audio": "node tests/audio.mjs",
     "benchmark:strength": "node scripts/strength.mjs",
     "benchmark": "node scripts/benchmark.mjs",
-    "standalone": "npm run build && node scripts/standalone.mjs"
+    "standalone": "npm run build && node scripts/standalone.mjs",
+    "test:atelier": "node tests/atelier.mjs",
+    "test:draw": "node tests/solo-draw.mjs",
+    "standalone:preview": "npm run build && node scripts/standalone.mjs --preview"
   },
   "dependencies": {
     "lucide-react": "^1.91.0",

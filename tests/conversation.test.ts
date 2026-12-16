@@ -19,6 +19,8 @@ test('玄機子的兩種玩法台詞依據公開局面，不觸及牌堆與棋�
   assert.equal(reaction(game),'humanRun')
   game.history.push(step(1),{ ...step(0), claimed:9 })
   game.scores = [2,1]
+  assert.equal(reaction(game,zero),'humanSeal')
+  game.scores = [4,1]
   const before = structuredClone(game)
   assert.equal(reaction(game,zero),'plead')
   assert.equal(reaction(game,()=>.9),'humanTwo')

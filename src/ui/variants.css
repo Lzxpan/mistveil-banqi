@@ -35,6 +35,15 @@
 .settings .ensemble { font-size:13px; line-height:1.6; color:#a6c9c8 }
 .settings .variant-picker { margin-bottom:12px }
 .settings .stats { margin:6px 0 }
+.settings .seal-stats { display:flex; gap:10px; margin:0 0 10px }
+.settings .seal-stats button {
+  color:#c0d9d5; border-bottom:2px solid transparent; flex:1; padding:6px 2px; font-size:14px;
+}
+.settings .seal-stats button[aria-pressed=true] { color:var(--aqua); border-color:currentColor }
+
+/* Share the available rail width evenly across three or five jewels. */
+.match .scores.seal-meter { max-width:100% }
+.match .scores.seal-meter span,.match .scores.seal-meter .jewel { min-width:0; flex-shrink:1 }
 
 /* A preview labels the future square, leaving the live seal intact. */
 .future-label, .threat-marker {

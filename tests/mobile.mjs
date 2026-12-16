@@ -87,7 +87,8 @@ async function inspectCover(page,resume) {
       errors.push(size.slice(0,2).join('×') + (resume ? ' 有存檔' : ' 首次') + '封面標題超出畫面 ' + JSON.stringify(title))
     }
     const controls = cover.getByRole('button')
-    assert.equal(await controls.count(),resume ? 6 : 5)
+    assert.equal(await controls.count(),resume ? 7 : 6)
+    await reachable(button(cover,'造型與角色'))
     for (const control of await controls.all()) await reachable(control)
   }
 }
@@ -183,7 +184,7 @@ async function inspect(page,size,label,insets = [0,0,0,0]) {
         }
       }
     }
-    const controls = 'button:not(.square),.player,.scores,.turn,.prompt,.clock,.network'
+    const controls = 'button:not(.square),.player,.scores,.scores .jewel,.current-seal strong,.turn,.prompt,.clock,.network'
     for (const el of document.querySelectorAll(controls)) {
       if (!el.checkVisibility({visibilityProperty:true,opacityProperty:true}) || el.closest('.float-note')) continue
       const r = el.getBoundingClientRect()
@@ -315,6 +316,7 @@ async function chooseLevel(page,mobile) {
   const picker = page.locator('main .difficulty-picker')
   const options = picker.getByRole('button')
   await picker.waitFor()
+  await reachable(button(page.locator('main'),'造型與角色'))
   assert.equal(await options.count(),3)
   const selected = picker.locator('[aria-pressed=true]')
   await selected.filter({hasText:'中階'}).waitFor()
@@ -357,6 +359,7 @@ async function solo(variant,mobile) {
   const initial = await waitForSave(page,s=>s.current.match.game.variant === variant)
   assert.equal(initial.current.opening,true)
   assert.deepEqual(initial.current.dice.rolls,[null,null])
+  assert.equal(await main.locator('.sealed,.current-seal').count(),0,'擲骰期間不應提前標示亮格')
   if (mobile) await resize(page,landscapes[0])
   await chooseLevel(page,mobile)
   await shot(page,variant + '-opening-' + (mobile ? 'phone' : 'desktop'))
@@ -366,7 +369,10 @@ async function solo(variant,mobile) {
   assert.equal(await main.locator('.difficulty-picker').count(),0)
   await main.locator('.player .level').filter({hasText:'初階'}).waitFor()
   assert.equal(await main.locator('.spell:visible').count(),seals ? 3 : 0)
-  assert.equal(await main.locator('.seal-routes button:visible').count(),seals ? 2 : 0)
+  assert.equal(await main.locator('.current-seal strong:visible').count(),seals ? 1 : 0)
+  assert.equal(await main.locator('.sealed').count(),seals ? 1 : 0)
+  assert.equal(await main.locator('.scores .jewel').count(),seals ? 10 : 0)
+  assert.equal(await main.locator('.open-atelier,.seal-routes button,.route-next').count(),0)
   if (!mobile) {
     for (const size of [desktop,[1920,1080],[1600,600]]) {
       await inspect(page,size,variant)
@@ -374,6 +380,7 @@ async function solo(variant,mobile) {
       assert.equal(await button(page,'全螢幕').count(),0)
     }
     await button(page,'更多').click()
+    await reachable(button(page.getByRole('dialog'),'造型與角色'))
     await reachable(button(page.getByRole('dialog'),'對局設定'))
     await page.close()
     return
@@ -383,14 +390,16 @@ async function solo(variant,mobile) {
   assert.deepEqual(played.current.match.game.history[0].action,{type:'flip',at:0})
   await myTurn(page)
   await square(page,0).tap()
-  if (seals) await button(main,'B2 → E3').tap()
   await rotateBack(page,compact)
   for (const size of landscapes) {
     await inspect(page,size,variant)
     assert.equal(await square(page,0).getAttribute('aria-pressed'),'true')
     if (seals) {
-      assert.equal(await main.locator('.route-current').getAttribute('data-at'),'9')
-      assert.equal(await main.locator('.route-next').getAttribute('data-at'),'20')
+      const [at] = played.current.match.game.seals
+      const squareName = 'ABCDEFGH'[at%8] + (1 + Math.floor(at/8))
+      assert.equal(await main.locator('.sealed').getAttribute('data-at'),String(at))
+      assert.match(await main.locator('.current-seal strong').innerText(),new RegExp(squareName))
+      assert.equal(await main.locator('.route-next,.future-label').count(),0)
     }
     await reachable(button(page,'更多'))
   }
@@ -452,6 +461,7 @@ async function online() {
     await button(page,'快速配對').tap()
     await page.locator('.network').waitFor({state:'attached'})
     await reachable(button(page,'開始擲骰'))
+    await reachable(button(page,'造型與角色'))
     assert.equal(await page.locator('.difficulty-picker,.level').count(),0,'線上擲骰不應顯示難度')
     await reachable(button(page,'更多'))
   }))

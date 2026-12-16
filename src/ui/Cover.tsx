@@ -1,4 +1,4 @@
-import { BookOpen, Maximize, Minimize, MoreHorizontal, RotateCw, Smartphone, Music2, Music4, Play, Settings, Swords, Users } from 'lucide-react'
+import { Palette, BookOpen, Maximize, Minimize, MoreHorizontal, RotateCw, Smartphone, Music2, Music4, Play, Settings, Swords, Users } from 'lucide-react'
 import { useLayoutEffect, useRef, type CSSProperties } from 'react'
 import type { usePhoneScreen } from './screen.ts'
 import './orientation.css'
@@ -22,12 +22,12 @@ function Wing() {
 }
 
 type Props = {
-  resume: boolean, ready: boolean, music: boolean,
+  atelier: () => void, resume: boolean, ready: boolean, music: boolean,
   enter: () => void, start: () => void, online: () => void,
   rules: () => void, settings: () => void, toggleMusic: () => void,
 }
 
-export function Cover({ resume, ready, music, enter, start, online, rules, settings, toggleMusic }: Props) {
+export function Cover({ atelier, resume, ready, music, enter, start, online, rules, settings, toggleMusic }: Props) {
   return <main className="cover">
     <div className="morning" aria-hidden="true">
       <div className="mist"/><div className="glints"/>
@@ -45,6 +45,7 @@ export function Cover({ resume, ready, music, enter, start, online, rules, setti
       <button onClick={online}><Users/>線上對戰</button>
     </div>
     <div className="cover-tools">
+      <button onClick={atelier}><Palette/>造型與角色</button>
       <button onClick={rules}><BookOpen/>玩法說明</button>
       <button aria-label={music ? '關閉配樂' : '開啟配樂'} aria-pressed={music} onClick={toggleMusic}>
         {music ? <Music4/> : <Music2/>}{music ? '配樂' : '配樂關'}

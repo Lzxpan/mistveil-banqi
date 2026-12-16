@@ -49,7 +49,7 @@ export function replay(out) {
       assert.equal(row.pair, pair)
       assert.equal(row.first, first)
       assert.equal(row.deckSeed, seed('deck', pair))
-      let match = createMatch(first, rng(row.deckSeed))
+      let match = createMatch(first, rng(row.deckSeed), 'seals', 'dual3')
       assert.equal(row.deck, match.deck.map(glyph).reverse().join(''))
       if (!decks.has(pair)) decks.set(pair, row.deck)
       assert.equal(decks.get(pair), row.deck)

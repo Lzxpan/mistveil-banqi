@@ -1,8 +1,27 @@
 import { memo, useLayoutEffect, useRef } from 'react'
-import { Check } from 'lucide-react'
+import { Check, ChevronDown } from 'lucide-react'
 import type { Difficulty } from '../game/ai.ts'
 import { levels } from '../game/table.ts'
-import { glyph, type MoveRecord, type Side } from '../game/rules.ts'
+import { glyph, isLegacy, winScore, type Game, type MoveRecord, type Seat, type Side } from '../game/rules.ts'
+import { Jewel } from './Board.tsx'
+
+export function SealScore({ game, seat, explain }: { game: Game, seat: Seat, explain: () => void }) {
+  const limit = winScore(game)
+  const count = game.scores[seat]
+  return <button className="scores seal-meter" onClick={explain} aria-label={`靈印 ${count} / ${limit}，查看規則`}>
+    靈印<span>{Array.from({ length: limit }, (_, i) => <Jewel key={i} lit={i < count}/>)}</span>
+  </button>
+}
+
+export function ThreatButton({ game, expanded, toggle }: { game: Game, expanded: boolean, toggle: () => void }) {
+  const legacy = isLegacy(game)
+  const count = legacy ? '兩' : '四'
+  return <button className="threat" aria-label={`對手已有${count}枚靈印，再奪一印即勝`} aria-expanded={expanded}
+    aria-controls={expanded ? 'threat-list' : undefined} onClick={toggle}>
+    <span>對手已有{count}印<br/>再奪一印即勝</span>
+    <b aria-hidden="true">{legacy ? '第三印' : '第五印'}</b><ChevronDown aria-hidden="true"/>
+  </button>
+}
 
 // Only public captures belong in the tray. Rebuilding from history makes undo,
 // reconnect, colour assignment and a resumed game follow exactly the same order.

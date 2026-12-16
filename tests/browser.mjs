@@ -39,6 +39,11 @@ async function newPage(width, height, path = '/') {
   })
   page.on('pageerror',e => errors.push(e.message))
   page.on('console',m => { if (m.type()==='error') errors.push(m.text()) })
+  if (path.startsWith('/?room=')) await page.addInitScript(() => {
+    if (!localStorage.getItem('mist-appearance-v1')) {
+      localStorage.setItem('mist-appearance-v1', JSON.stringify({ avatarId: 'tuan', background:'sky' }))
+    }
+  })
   await page.goto(root + path)
   if (path === '/') {
     await page.locator('.cover').waitFor()
@@ -347,15 +352,25 @@ try {
   await readMessage(a,answer)
   await Promise.all([a,b].map(p=>closeChat(p)))
   const [first, second] = await startOnline(a,b,true)
-  await square(first,0).click()
+  // The host reconnected during the roll. Both clients must still see the
+  // guest's panda portrait, with no change to the host's own appearance.
+  for (const [p, selector] of [[a,'.player:not(.self)'],[b,'.player.self']]) {
+    const portrait = p.locator(selector + ' .portrait i')
+    assert.match(await portrait.evaluate(i => getComputedStyle(i).backgroundImage), /players\/tuan\.webp/)
+    assert.equal(await p.locator('.sage-name').count(), 0)
+  }
+  console.log('✔ 好友房重連後兩端顯示同一頭像，保留真人聊天')
+  const [seal] = latest.get(first).game.seals
+  const [start,left,right] = [0,3,10,17].filter(i=>i !== seal)
+  await square(first,start).click()
   await waitTurn(second)
   await second.locator('.spell.double').click()
-  await square(second,3).click()
-  await square(second,10).click()
+  await square(second,left).click()
+  await square(second,right).click()
   await waitTurn(first)
   await first.locator('.spell.swap').click()
-  await square(first,0).click()
-  await square(first,9).click()
+  await square(first,start).click()
+  await square(first,seal).click()
   await waitTurn(second)
   await first.locator('.rival-skills [data-skill=double]').filter({hasText:'已用'}).waitFor()
   await second.locator('.rival-skills [data-skill=swap]').filter({hasText:'已用'}).waitFor()

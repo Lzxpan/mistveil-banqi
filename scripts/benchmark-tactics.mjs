@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { applyAction, glyph, legalActions, PATHS, WIN_SCORE } from '../src/game/rules.ts'
+import { applyAction, glyph, legalActions, PATHS, winScore } from '../src/game/rules.ts'
 import { actionOf, levels } from './benchmark.mjs'
 
 export const skills = ['double', 'swap', 'diagonal']
@@ -38,7 +38,7 @@ function revealSafety(match, threats, a) {
 export function defense(match, actions = legalActions(match.game)) {
   const { game } = match
   const other = 1 - game.turn
-  if (game.scores[other] !== WIN_SCORE - 1) return null
+  if (game.scores[other] !== winScore(game) - 1) return null
   const threats = claims({ ...game, turn: other })
   if (!threats.length) return null
   const chances = new Map()
@@ -118,7 +118,7 @@ function measure(stats, context, step, outcome, probe) {
   if (k) {
     const s = stats.skills[k]
     s.used++
-    if (game.scores.includes(WIN_SCORE - 1)) s.late++
+    if (game.scores.includes(winScore(game) - 1)) s.late++
     if (scored) s.seals++
     if (!probe && held.has(k)) {
       s.heldThenUsed++
@@ -149,7 +149,7 @@ export function tacticalSummary(games) {
         game, first, held: held[turn], risk: defense(match, actions),
         reply: previous != null, counter: previous != null && opportunity,
         route: previous == null ? -1 : PATHS.findIndex(path => path.includes(previous)),
-        winning: game.scores[turn] === WIN_SCORE - 1 && opportunity,
+        winning: game.scores[turn] === winScore(game) - 1 && opportunity,
       }
       const chosen = measure(actual[levels.indexOf(row.seats[turn])], context, step, next.game, false)
       for (const k of first) {

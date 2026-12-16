@@ -17,6 +17,7 @@ const choose = (game: Game, nodes = 1000) => chooseAction(game, 'hard', rng, { n
 function position(red: Record<number, Rank>, black: Record<number, Rank>, variant: Variant = 'seals'): Game {
   const { game } = createMatch(0, rng, variant)
   game.board.fill(null)
+  if (variant === 'seals') game.seals = [9]
   game.sides = ['red', 'black']
   game.used = [
     ['diagonal', 'double', 'swap'],
@@ -31,8 +32,10 @@ function position(red: Record<number, Rank>, black: Record<number, Rank>, varian
   return game
 }
 
-test('高階看見 B2 奪印會讓對手立刻在 E3 取勝，改取 G3', () => {
+test('舊版高階看見 B2 奪印會讓對手立刻在 E3 取勝，改取 G3', () => {
   const game = position({ 8: 'guard', 23: 'guard' }, { 28: 'rook' })
+  game.ruleset = 'dual3'
+  game.seals = [9, 22]
   game.scores = [1, 2]
   const trap = applyAction({ game, deck: [] }, { type: 'move', from: 8, to: 9 })
   const loss = applyAction(trap, { type: 'move', from: 28, to: 20 })
@@ -40,12 +43,12 @@ test('高階看見 B2 奪印會讓對手立刻在 E3 取勝，改取 G3', () => 
   assert.deepEqual(choose(game), { type: 'move', from: 23, to: 22 })
 })
 
-test('高階沒有搜尋時間時也能取第三印及用雙照同封移形', () => {
+test('高階沒有搜尋時間時也能取第五印及在舊版用雙照同封移形', () => {
   const game = position({ 0: 'pawn' }, { 1: 'king', 31: 'guard' })
   game.used[0] = []
-  game.scores[0] = 2
+  game.scores[0] = 4
   assert.deepEqual(choose(game, 0), { type: 'move', from: 0, to: 9, skill: 'diagonal' })
-  const opening = applyAction(createMatch(0, rng), { type: 'flip', at: 3 }).game
+  const opening = applyAction(createMatch(0, rng, 'seals', 'dual3'), { type: 'flip', at: 3 }).game
   opening.scores[0] = 2
   assert.deepEqual(choose(opening, 0), { type: 'flip', at: 9, second: 22 })
 })
@@ -69,11 +72,11 @@ test('經典高階會使用炮架取勝，並避開吃小失大的反吃', () =>
   assert.deepEqual(choose(trap), { type: 'move', from: 0, to: 8 })
 })
 
-test('對手已無移形，翻開另一枚暗印仍擋不住明棋威脅', () => {
+test('對手已無移形，翻開其他暗子仍擋不住明棋威脅', () => {
   const game = position({ 0: 'pawn', 9: 'rook', 30: 'guard' }, { 1: 'king', 31: 'guard' })
   game.board = game.board.map((cell) => cell ?? 'hidden')
   game.repetitions = { [positionKey(game)]: 1 }
-  game.scores[1] = 2
+  game.scores[1] = 4
   game.used[0] = ['diagonal', 'swap']
   const action = choose(game, 1)
   assert.deepEqual(action, { type: 'move', from: 0, to: 1 })
@@ -86,4 +89,25 @@ test('高階搜尋中途超時，保留最後完整深度的合法選擇', (t) =
   t.mock.method(performance, 'now', () => 10_000 * ticks++)
   assert.deepEqual(chooseAction(game, 'hard', rng), expected)
   assert.equal(ticks, 2)
+})
+
+test('單印高階的首翻依當前印格選相鄰位置，包含四角和邊緣', () => {
+  for (let at = 0; at < 32; at++) {
+    const { game } = createMatch(1, () => (at + 0.5) / 32)
+    assert.deepEqual(game.seals, [at])
+    const action = choose(game, 0)
+    assert.ok(action.type === 'flip')
+    assert.equal(Math.abs(action.at % 8 - at % 8) + Math.abs(Math.floor(action.at / 8) - Math.floor(at / 8)), 1)
+  }
+})
+
+test('奪印換位後若有一格可能被反奪第五印，高階會優先選必能守住的走法', t => {
+  const game = position({ 8: 'pawn', 11: 'guard' }, { 10: 'guard', 31: 'rook' })
+  game.scores = [3, 4]
+  const claim = { type: 'move', from: 8, to: 9 } as const
+  const first = applyAction({ game, deck: [] }, claim, () => 0)
+  assert.deepEqual(first.game.seals, [0])
+  assert.equal(legalActions(first.game).some(a => a.type === 'move' && a.to === 0), false)
+  t.mock.method(crypto, 'getRandomValues', () => assert.fail('搜尋不動用遊戲亂數'))
+  assert.deepEqual(choose(game, 0), { type: 'move', from: 11, to: 10 })
 })

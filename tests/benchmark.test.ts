@@ -7,7 +7,7 @@ const { interval } = await import(new URL('../scripts/benchmark-stats.mjs', impo
 const { actionOf, rng, seed } = await import(new URL('../scripts/benchmark.mjs', import.meta.url).href)
 
 function fixture(): Match {
-  const { game } = createMatch(0, () => 0)
+  const { game } = createMatch(0, () => 0, 'seals', 'dual3')
   game.board.fill(null)
   game.sides = ['red', 'black']
   game.used = [['double', 'swap', 'diagonal'], ['double', 'swap', 'diagonal']]

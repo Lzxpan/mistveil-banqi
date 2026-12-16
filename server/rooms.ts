@@ -3,7 +3,7 @@ import { WebSocket, type WebSocketServer } from 'ws'
 import { diceLeader, endOfRoll } from '../src/game/dice.ts'
 import { applyAction, createMatch, type Match, type Result, type Seat, type Variant } from '../src/game/rules.ts'
 import {
-  DICE_MS, PROTOCOL, RECONNECT_MS, ROOM_ALPHABET, TURN_MS,
+  DICE_MS, PROTOCOL, RECONNECT_MS, ROOM_ALPHABET, TURN_MS, isAvatarId, type AvatarId,
   type ChatMessage, type ClientMessage, type DiceState, type Preference, type RoomPlayer, type RoomState, type ServerMessage,
 } from '../src/protocol.ts'
 
@@ -14,6 +14,8 @@ const other = (seat: Seat): Seat => seat === 0 ? 1 : 0
 interface Player {
   socket: WebSocket | null
   name: string
+  avatarId: AvatarId
+  nextAvatarId: AvatarId
   token: string
   reconnectUntil: number | null
   left: boolean
@@ -37,21 +39,30 @@ interface Room {
   expires: number
 }
 
-function newPlayer(socket: WebSocket, name: unknown): Player {
+function newPlayer(socket: WebSocket, name: unknown, avatarId: AvatarId = 'player'): Player {
   const clean = typeof name === 'string'
     ? name.replace(/[\p{Cc}\p{Cf}]/gu, '').trim().replace(/\s+/gu, ' ')
     : ''
   return {
-    socket, name: Array.from(clean).slice(0, 12).join(''),
+    socket, name: Array.from(clean).slice(0, 12).join(''), avatarId, nextAvatarId: avatarId,
     token: randomBytes(24).toString('base64url'), reconnectUntil: null,
     left: false, rematch: false, preference: null, recentChats: [], lastDraw: -Infinity,
   }
 }
 
+// A tie never reopens the first-roll lock. Keep the queued portrait private
+// until both players agree to start a new round.
+function chooseAvatar(room: Room, player: Player, avatarId: AvatarId) {
+  player.nextAvatarId = avatarId
+  if (room.match || room.dice?.rolls.some(Boolean) || avatarId === player.avatarId) return false
+  player.avatarId = avatarId
+  return true
+}
+
 function publicPlayer(p: Player, seat: Seat): RoomPlayer {
   return {
     name: p.name || (seat === 0 ? '棋友一' : '棋友二'), online: !!p.socket, reconnectUntil: p.reconnectUntil,
-    left: p.left, rematch: p.rematch,
+    left: p.left, rematch: p.rematch, avatarId: p.avatarId,
   }
 }
 
@@ -92,6 +103,7 @@ function beginSelection(room: Room, now: number) {
   room.drawOffer = null
   for (const player of room.players) {
     if (!player) continue
+    player.avatarId = player.nextAvatarId
     player.rematch = false
     player.preference = null
     player.lastDraw = -Infinity
@@ -232,23 +244,20 @@ export function attachRooms(wss: WebSocketServer, clock = Date.now, rollDie = ()
     if (msg.type !== 'join' && msg.type !== 'resume' && msg.type !== 'create' && msg.type !== 'match') {
       return error(socket, '請先建立或加入房間。')
     }
-    // v3 shares the dice, move and chat protocol but only understands seals.
-    const legacy = msg.version === 3
-    if (!legacy && msg.version !== PROTOCOL) return error(socket, '遊戲版本已更新，請重新整理頁面再連線。')
-    const update = '經典暗棋需要新版遊戲，請重新整理頁面更新。'
+    // Older clients assume two fixed seal paths and the three-seal goal.
+    if (msg.version !== PROTOCOL) return error(socket, '遊戲版本已更新，請重新整理頁面再連線。')
+    if (msg.avatarId !== undefined && !isAvatarId(msg.avatarId)) return error(socket, '請選擇有效的頭像。')
     let variant: Variant = 'seals'
     if (msg.type === 'create' || msg.type === 'match') {
       if (msg.variant !== undefined && msg.variant !== 'classic' && msg.variant !== 'seals') {
         return error(socket, '請選擇有效的對戰玩法。')
       }
       variant = msg.variant ?? 'seals'
-      if (legacy && variant === 'classic') return error(socket, update)
     }
     let room: Room | undefined
     if (msg.type === 'join' || msg.type === 'resume') {
       if (typeof msg.code === 'string') room = rooms.get(msg.code.trim().toUpperCase())
       if (!room || !checkTime(room, now)) return error(socket, '找不到房間，請確認房號或重新開房。')
-      if (legacy && room.variant === 'classic') return error(socket, update)
       if (msg.type === 'resume') {
         const seat = SEATS.find(s => room!.players[s]?.token === msg.token)
         const player = seat != null ? room.players[seat] : null
@@ -259,6 +268,7 @@ export function attachRooms(wss: WebSocketServer, clock = Date.now, rollDie = ()
         }
         player.socket = socket
         player.reconnectUntil = null
+        if (msg.avatarId !== undefined) chooseAvatar(room, player, msg.avatarId)
         // A new search might have started while this unpaired player was offline.
         const waiting = room.mode === 'match' && !room.players[1] ? queuedRoom(now, room.variant, room) : undefined
         if (waiting) {
@@ -276,7 +286,7 @@ export function attachRooms(wss: WebSocketServer, clock = Date.now, rollDie = ()
     } else if (msg.type === 'match') {
       room = queuedRoom(now, variant)
     }
-    if (room) return pair(room, newPlayer(socket, msg.name), now)
+    if (room) return pair(room, newPlayer(socket, msg.name, msg.avatarId), now)
     if (rooms.size >= 2000) return error(socket, '目前房間已滿，請稍後再試。')
     let code: string
     do {
@@ -284,7 +294,7 @@ export function attachRooms(wss: WebSocketServer, clock = Date.now, rollDie = ()
     } while (rooms.has(code))
     room = {
       code, mode: msg.type === 'match' ? 'match' : 'private', variant,
-      players: [newPlayer(socket, msg.name), null], match: null,
+      players: [newPlayer(socket, msg.name, msg.avatarId), null], match: null,
       chat: [], round: 0, dice: null, deadline: null, drawOffer: null,
       expires: msg.type === 'match' ? Infinity : now + IDLE_MS,
     }
@@ -300,6 +310,11 @@ export function attachRooms(wss: WebSocketServer, clock = Date.now, rollDie = ()
     const { room, seat } = connection
     if (!checkTime(room, now)) return
     const player = room.players[seat]!
+    if (msg.type === 'avatar') {
+      if (!isAvatarId(msg.avatarId)) return error(socket, '請選擇有效的頭像。')
+      if (chooseAvatar(room, player, msg.avatarId)) broadcast(room, now)
+      return
+    }
     const opponent = room.players[other(seat)]
     if (!opponent) return error(socket, '正在等待對手加入。')
     if (msg.type === 'chat' || msg.type === 'order' || msg.type === 'roll') {

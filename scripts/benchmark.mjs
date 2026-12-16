@@ -52,7 +52,8 @@ function playPair({ group, pair }) {
   const seats = groups[group]
   const deckSeed = seed('deck', pair)
   const games = [0,1].map(first => {
-    let match = createMatch(first, rng(deckSeed))
+    // This is the historical two-route experiment, with paired deterministic seal paths.
+    let match = createMatch(first, rng(deckSeed), 'seals', 'dual3')
     const deck = match.deck.map(glyph).reverse().join('')
     const steps = []
     while (!match.game.result) {
@@ -96,7 +97,7 @@ export async function parallel(jobs, probes = false) {
   return { workers, results }
 }
 
-export const engine = () => Object.fromEntries(['ai.ts','rules.ts'].map(filename => [
+export const engine = () => Object.fromEntries(['ai.ts','hard.ts','search.ts','rules.ts'].map(filename => [
   filename, digest(readFileSync(new URL('../src/game/' + filename, import.meta.url))),
 ]))
 export const json = data => JSON.stringify(data, null, 2) + '\n'

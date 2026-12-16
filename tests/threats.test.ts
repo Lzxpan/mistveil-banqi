@@ -1,13 +1,13 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { applyAction, createMatch, type Cell, type Game, type Piece, type Rank } from '../src/game/rules.ts'
-import { thirdSealThreats } from '../src/game/threats.ts'
+import { thirdSealThreats, winningSealThreats } from '../src/game/threats.ts'
 
 const red = (rank: Rank): Piece => ({ side: 'red', rank })
 const black = (rank: Rank): Piece => ({ side: 'black', rank })
 
 function position(cells: Record<number, Cell>): Game {
-  const { game } = createMatch(0, () => 0)
+  const { game } = createMatch(0, () => 0, 'seals', 'dual3')
   Object.assign(game.board.fill(null), cells)
   game.sides = ['red', 'black']
   game.scores = [0, 2]
@@ -78,4 +78,26 @@ test('排除未定色、非兩印、終局、經典與無法合法進入印格�
   }
   assert.deepEqual(thirdSealThreats({ ...game, result: { winner: 0, reason: 'timeout' } }, 1), [])
   assert.deepEqual(thirdSealThreats({ ...game, variant: 'classic' }, 1), [])
+})
+
+test('新版只在四印時提示第五印，區分普通走吃、移形和已用踏風', () => {
+  const game = position({ 0: red('king'), 1: black('rook'), 9: black('pawn') })
+  game.ruleset = 'single5'
+  game.seals = [0]
+  for (const score of [0, 1, 2, 3]) {
+    game.scores[1] = score
+    assert.deepEqual(winningSealThreats(game, 1), [])
+  }
+  game.scores[1] = 4
+  assert.deepEqual(winningSealThreats(game, 1), [{ type: 'move', from: 9, to: 0, skill: 'diagonal' }])
+  game.board[0] = null
+  game.used[1].push('diagonal')
+  assert.deepEqual(winningSealThreats(game, 1), [{ type: 'move', from: 1, to: 0 }])
+  game.board[0] = 'hidden'
+  assert.deepEqual(winningSealThreats(game, 1), [
+    { type: 'move', from: 1, to: 0, skill: 'swap' },
+    { type: 'move', from: 9, to: 0, skill: 'swap' },
+  ])
+  game.used[1].push('swap')
+  assert.deepEqual(winningSealThreats(game, 1), [])
 })

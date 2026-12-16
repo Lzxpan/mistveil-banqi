@@ -1,11 +1,12 @@
 import type { DiceState } from '../protocol.ts'
 import type { Difficulty } from './ai.ts'
-import { createMatch, RANKS, type Game, type Match, type Piece, type Variant } from './rules.ts'
+import { createMatch, isLegacy, RANKS, type Game, type Match, type Piece, type Variant } from './rules.ts'
 
 export type Totals = { win: number, draw: number, lose: number }
 export type Stats = Record<Difficulty | 'legacy' | 'online', Totals>
-export type Previous = { game: Game, dice: DiceState | null, level: Difficulty | null, id: string }
-export type Local = {
+type Players = { opponentId?: string, avatarId?: string }
+export type Previous = Players & { game: Game, dice: DiceState | null, level: Difficulty | null, id: string }
+export type Local = Players & {
   id: string
   revision: number
   match: Match
@@ -14,11 +15,14 @@ export type Local = {
   level: Difficulty
   nextLevel: Difficulty
   legacy: boolean
+  drawOffer?: boolean
+  lastDrawPly?: number
 }
 export type Progress = {
   current: Local
   previous: Previous | null
   stats: Stats
+  dualStats: Stats
   classicStats: Stats
   // Also changes on online results, which do not invalidate a solo move.
   serial: number
@@ -54,7 +58,10 @@ export function sameVersion(a: Local, b: Local) {
 }
 
 function previousOf(local: Local): Previous {
-  return { id: local.id, game: local.match.game, dice: local.dice, level: local.legacy ? null : local.level }
+  return {
+    id: local.id, game: local.match.game, dice: local.dice, level: local.legacy ? null : local.level,
+    opponentId: local.opponentId, avatarId: local.avatarId,
+  }
 }
 
 function validLevel(value: unknown): value is Difficulty {
@@ -65,8 +72,17 @@ function validPiece(p: Piece) {
   return p && (p.side === 'red' || p.side === 'black') && RANKS.includes(p.rank)
 }
 
+function sealCount(game: Game) {
+  if (game.variant === 'classic') return 0
+  if (isLegacy(game)) return 2
+  // A resignation after a claim still has the square drawn on that move.
+  if (game.history.at(-1)?.claimed == null || !game.result) return 1
+  return ['seals', 'elimination', 'blocked', 'repetition', 'quiet'].includes(game.result.reason) ? 0 : 1
+}
+
 function validMatch(match: Match) {
   const game = match?.game
+  const square = (at: number) => Number.isInteger(at) && at >= 0 && at < 32
   return game && (game.turn === 0 || game.turn === 1) &&
     Array.isArray(game.board) && game.board.length === 32 &&
     game.board.every(c => c === null || c === 'hidden' || validPiece(c)) &&
@@ -74,7 +90,9 @@ function validMatch(match: Match) {
     match.deck.every(validPiece) && Array.isArray(game.history) &&
     game.history.every(m => m?.action && (m.action.type === 'flip' || m.action.type === 'move') && validPiece(m.piece)) &&
     (game.variant === undefined || game.variant === 'seals' || game.variant === 'classic') &&
-    Array.isArray(game.seals) && game.seals.length === (game.variant === 'classic' ? 0 : 2) &&
+    (game.ruleset === undefined || game.ruleset === 'dual3' || game.ruleset === 'single5') &&
+    Array.isArray(game.seals) && game.seals.every(square) && game.seals.length === sealCount(game) &&
+    (match.pendingSeals === undefined || (Array.isArray(match.pendingSeals) && match.pendingSeals.every(square))) &&
     [game.scores, game.used, game.sides].every(a => Array.isArray(a) && a.length === 2) &&
     game.used.every(Array.isArray)
 }
@@ -90,13 +108,27 @@ function validDice(dice: DiceState) {
 function validLocal(s: Local) {
   return typeof s?.id === 'string' && Number.isSafeInteger(s.revision) && validMatch(s.match) &&
     typeof s.opening === 'boolean' && (s.dice ? validDice(s.dice) : !s.opening) &&
-    validLevel(s.level) && validLevel(s.nextLevel) && typeof s.legacy === 'boolean'
+    validLevel(s.level) && validLevel(s.nextLevel) && typeof s.legacy === 'boolean' &&
+    (s.drawOffer === undefined || typeof s.drawOffer === 'boolean') &&
+    (s.lastDrawPly === undefined || (Number.isSafeInteger(s.lastDrawPly) && s.lastDrawPly >= 0)) &&
+    (s.opponentId === undefined || typeof s.opponentId === 'string') &&
+    (s.avatarId === undefined || typeof s.avatarId === 'string')
+}
+
+// A first throw (even a tie) locks the old game. Unplayed lobbies can adopt
+// the new rules without changing the selected difficulty or losing a move.
+function upgradeLobby(local: Local): Local {
+  return beforeFirstRoll(local) && !local.match.game.result && isLegacy(local.match.game)
+    ? { ...local, revision: local.revision + 1, match: createMatch() } : local
 }
 
 export function getPractice(): Local | null {
   try {
     const local = JSON.parse(sessionStorage.getItem(PRACTICE) ?? 'null')
-    return validLocal(local) ? local : null
+    if (!validLocal(local)) return null
+    const current = upgradeLobby(local)
+    if (current !== local) savePractice(current)
+    return current
   } catch { return null }
 }
 
@@ -115,10 +147,21 @@ export function savePractice(local: Local | null): string {
 }
 
 type LegacyScores = { ai?: Totals, online?: Totals, ids?: string[] }
+type Stored = Omit<Progress, 'dualStats' | 'classicStats'> & { dualStats?: Stats, classicStats?: Stats }
+
+/** Move pre-five-seal totals once; the all-time results ledger stays intact. */
+export function upgradeProgress(data: Stored): Progress {
+  if (data.dualStats && data.classicStats) return data as Progress
+  return {
+    ...data, current: upgradeLobby(data.current), serial: data.serial + 1,
+    stats: data.dualStats ? data.stats : blankStats(), dualStats: data.dualStats ?? data.stats,
+    classicStats: data.classicStats ?? blankStats(),
+  }
+}
 
 // Import once, inside the same transaction that claims the empty slot. Never
 // write back to v1: a tab still running an older build can only modify v1.
-function migrate(results: IDBObjectStore): Progress {
+function migrate(results: IDBObjectStore): Stored {
   function read(key: string) {
     try { return JSON.parse(localStorage.getItem('mist-' + key) ?? 'null') }
     catch { return null }
@@ -156,11 +199,13 @@ function migrate(results: IDBObjectStore): Progress {
 
 function openDatabase(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
-    const req = indexedDB.open(CHANNEL, 1)
+    // Version 1 tabs must not write a five-seal game using three-seal rules.
+    const req = indexedDB.open(CHANNEL, 2)
     let blocked = false
     req.onupgradeneeded = () => {
-      req.result.createObjectStore('saves')
-      req.result.createObjectStore('results')
+      for (const name of ['saves', 'results']) {
+        if (!req.result.objectStoreNames.contains(name)) req.result.createObjectStore(name)
+      }
     }
     req.onerror = () => reject(req.error)
     req.onblocked = () => { blocked = true; reject(new Error('存檔資料庫正由其他分頁使用')) }
@@ -173,7 +218,7 @@ function openDatabase(): Promise<IDBDatabase> {
 
 type Command =
   | { type: 'save', expected: Local, next: Local }
-  | { type: 'online', id: string, key: keyof Totals, variant: Variant }
+  | { type: 'online', id: string, key: keyof Totals, variant: Variant, dual?: boolean }
 
 export type Snapshot = { data: Progress, conflict: boolean, changed: boolean }
 
@@ -193,11 +238,10 @@ export async function progress(command?: Command): Promise<Snapshot> {
       tx.oncomplete = () => resolve(snapshot)
       read.onsuccess = () => {
         try {
-          const data: Progress = read.result ?? migrate(results)
-          if (!validLocal(data.current)) throw new Error('無法讀取正式存檔')
-          // v1.2 saves and any still-open tabs have only the original statistics.
-          data.classicStats ??= blankStats()
-          if (!read.result) saves.add(data, 'main')
+          const stored: Stored = read.result ?? migrate(results)
+          if (!validLocal(stored.current)) throw new Error('無法讀取正式存檔')
+          const data = upgradeProgress(stored)
+          if (data !== read.result) saves.put(data, 'main')
           snapshot = { data, conflict: false, changed: false }
           if (!command) return
           const persist = () => {
@@ -232,7 +276,8 @@ export async function progress(command?: Command): Promise<Snapshot> {
               if (counted.result === undefined) {
                 results.add(true, id)
                 const variant = command.type === 'online' ? command.variant : data.current.match.game.variant
-                const stats = variant === 'classic' ? data.classicStats : data.stats
+                const dual = command.type === 'online' ? command.dual : isLegacy(data.current.match.game)
+                const stats = variant === 'classic' ? data.classicStats : dual ? data.dualStats : data.stats
                 stats[category][key]++
               } else if (command.type === 'online') return
               persist()

@@ -1,0 +1,39 @@
+/* Native buttons, replays, rules, captured pieces and picker previews all
+   share the selected baked finish, including on WebGL context loss. */
+:root, [data-pieces="jade"] {
+  --piece-back: url('/art/jade-render-back.webp');
+  --piece-red: url('/art/jade-render-red.webp');
+  --piece-black: url('/art/jade-render-black.webp');
+}
+[data-pieces="neon"] {
+  --piece-back: url('/art/neon-render-back.webp');
+  --piece-red: url('/art/neon-render-red.webp');
+  --piece-black: url('/art/neon-render-black.webp');
+}
+[data-pieces="forest"] {
+  --piece-back: url('/art/forest-render-back.webp');
+  --piece-red: url('/art/forest-render-red.webp');
+  --piece-black: url('/art/forest-render-black.webp');
+}
+[data-pieces="sky"] {
+  --piece-back: url('/art/sky-render-back.webp');
+  --piece-red: url('/art/sky-render-red.webp');
+  --piece-black: url('/art/sky-render-black.webp');
+}
+[data-pieces="sea"] {
+  --piece-back: url('/art/sea-render-back.webp');
+  --piece-red: url('/art/sea-render-red.webp');
+  --piece-black: url('/art/sea-render-black.webp');
+}
+[data-pieces="sand"] {
+  --piece-back: url('/art/sand-render-back.webp');
+  --piece-red: url('/art/sand-render-red.webp');
+  --piece-black: url('/art/sand-render-black.webp');
+}
+[data-pieces="snow"] {
+  --piece-back: url('/art/snow-render-back.webp');
+  --piece-red: url('/art/snow-render-red.webp');
+  --piece-black: url('/art/snow-render-black.webp');
+}
+.lost-stone.red { background-image: var(--piece-red) }
+.lost-stone.black { background-image: var(--piece-black) }

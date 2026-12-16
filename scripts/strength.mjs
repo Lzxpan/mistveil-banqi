@@ -59,7 +59,7 @@ function encode(a) {
 
 function play(job, first, config, legacy) {
   const { variant, rival, pair, deck } = job
-  let match = createMatch(first, rng(deck), variant)
+  let match = createMatch(first, rng(deck), variant, 'dual3')
   const steps = []
   while (!match.game.result) {
     const { game } = match
@@ -151,7 +151,7 @@ function validate({ manifest, encoded }) {
     for (const first of [0, 1]) {
       const { steps, result, history, ...metadata } = rows[2*i + first]
       assert.deepEqual(metadata, { ...job, first })
-      let match = createMatch(first, rng(job.deck), job.variant)
+      let match = createMatch(first, rng(job.deck), job.variant, 'dual3')
       decks.add(match.deck.map(glyph).join(''))
       for (const step of steps) {
         const action = actionOf(step)

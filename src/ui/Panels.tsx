@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { Check, ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight, Copy, Link2, LoaderCircle, Swords, Users, Volume2, X } from 'lucide-react'
-import { glyph, PATHS, RANKS, type Game, type Result, type Seat, type Side, type Skill, type Variant } from '../game/rules.ts'
+import { glyph, isLegacy, PATHS, RANKS, winScore, type Game, type Result, type Seat, type Side, type Skill, type Variant } from '../game/rules.ts'
 import { formatMove, opposite, position, replay, skillIds, spells, useSaved, levels } from '../game/table.ts'
 import type { Stats } from '../game/storage.ts'
 import type { DiceState } from '../protocol.ts'
@@ -71,24 +71,30 @@ export function SpellIcon({ skill }: { skill: Skill }) {
   return <span aria-hidden="true" className={'spell-art ' + skill}/>
 }
 
-export function Rules({ variant, online }: { variant: Variant, online: boolean }) {
+export function Rules({ variant, online, legacy }: { variant: Variant, online: boolean, legacy: boolean }) {
   const [tab, set] = useState(variant === 'classic' ? 1 : 0)
+  const target = legacy ? '三印' : '五印'
   return <>
     <div className="tabs">{['奪印與棋術', '暗棋規則', '對局方式'].map((t, i) =>
       <button key={t} aria-pressed={tab === i} onClick={() => set(i)}>{t}</button>)}</div>
     <article className="guide">
       {tab === 0 ? <>
-        <h3><Jewel lit/> 先奪三印，或吃光對方棋子</h3>
-        <p>把明子走進發亮的青色印格，就能取得一枚靈印。吃子、移形、踏風都能奪印。直接翻開印格的棋子不計分。</p>
-        <p>點盤邊的路線可查看印格。例如 B2 → E3 表示奪下 B2 後，這枚印會移到虛線框出的 E3。再點一次或按 Esc 收起預覽。</p>
-        <details><summary>查看兩枚靈印的移動路線</summary>
-          <p>由左至右為 A–H 欄，由上至下為 1–4 列。兩枚靈印各自循環。</p>
-          {PATHS.map(path => <p key={path[0]}>{path.map(position).join(' → ')}</p>)}
-        </details>
+        <h3><Jewel lit/> 先奪{target}，或吃光對方棋子</h3>
+        <p>把己方明子從別格走進發亮的印格，就能取得一枚靈印。吃子、移形、踏風都能奪印。直接翻開印格的棋子不計分。</p>
+        {legacy ? <>
+          <p>這局沿用舊版三印規則。點盤邊的路線可查看印格。例如 B2 → E3 表示奪下 B2 後，這枚印會移到虛線框出的 E3。再點一次或按 Esc 收起預覽。</p>
+          <details><summary>查看兩枚靈印的移動路線</summary>
+            <p>由左至右為 A–H 欄，由上至下為 1–4 列。兩枚靈印各自循環。</p>
+            {PATHS.map(path => <p key={path[0]}>{path.map(position).join(' → ')}</p>)}
+          </details>
+        </> : <>
+          <p><b>每次只亮一格。</b>開局隨機亮起第一格，奪印後才抽出下一格。盤邊顯示目前的位置，欄位由左至右是 A–H，列數由上至下是 1–4。</p>
+          <p>新印會避開剛奪印的位置，從暗子和空格中等機率抽出。沒有暗子和空格時才會落在明子腳下，原本佔住該格的棋子不會自動得分。</p>
+        </>}
         <h3>三種棋術，每人每局各一次</h3>
         <p>首翻定色後，點棋術再選棋子。移形與踏風也能先選己方明子。落子前再點一次棋術可取消，完成施術才算一手。</p>
         {skillIds.map(s => <div className="skill-help" key={s}><SpellIcon skill={s}/><div><b>{spells[s].title}</b>　{spells[s].info}</div></div>)}
-        <p>雙照能探明印格，但翻棋不奪印。移形奪印後，留心敵方明子可能用踏風斜吃。點對手名牌下的棋術可查看說明。對手已有兩印時，展開警示即可點選當前公開盤面上的奪印路線，查看來源和目標。</p>
+        <p>雙照能探明印格，但翻棋不奪印。移形奪印後，留心敵方明子可能用踏風斜吃。點對手名牌下的棋術可查看說明。對手已有{legacy ? '兩' : '四'}印時，展開警示可查看依目前公開盤面能直接奪印的走法。</p>
       </> : tab === 1 ? <>
         <h3>經典暗棋</h3>
         <p>經典局只靠翻棋、移動和吃子取勝，沒有靈印與棋術。下列走吃規則適用於兩種玩法。</p>
@@ -101,12 +107,14 @@ export function Rules({ variant, online }: { variant: Variant, online: boolean }
         </div>)}
         <p><b>兵、卒</b> 可以吃對方的將、帥。將、帥不能吃對方的卒、兵。</p>
         <p><b>炮、砲</b> 平時走一格。吃子必須沿橫或直線，隔著恰好一枚明子或暗子，可跨空格吃掉任何階級的敵方明子。</p>
-        <h3>勝負與和局</h3><p>吃光敵子或令對方無棋可走即獲勝。奪印局也可先集滿三印獲勝。相同局面且同方行棋出現三次，或連續 60 手未吃子也未翻棋，判為和局。</p>
+        <h3>勝負與和局</h3><p>吃光敵子或令對方無棋可走即獲勝。奪印局也可先集滿{target}獲勝。相同局面且同方行棋出現三次，或連續 60 手未吃子也未翻棋，判為和局。</p>
       </> : <>
         {!online && <>
           <h3>電腦對戰</h3>
           <p>點「開始擲骰」後，你和電腦各擲兩顆六面骰，總點數較高的一方先手。同點再點「重新擲骰」。行棋不限時間。第一次擲骰即鎖定難度，此後調整將於下一局生效。</p>
           <p>悔棋會撤回你最近一手和電腦的回應，先手不變。棋局自動存在這個瀏覽器。若其他分頁已更新進度，可載入最新對局或保留本頁練習。練習局可隨時調整難度，不計戰績。</p>
+          <p>輪到你時可從「更多 → 提和」提議和棋。雙方僵持時電腦也可能主動提和，選「繼續對局」即可婉拒。提和不算一手，每次婉拒後需再走 12 手才能再提。</p>
+          <p>電腦確定無法避開敗局時會主動認輸，算你獲勝。若還有和棋的機會，就會繼續下。</p>
           <p>「上一局」保留最近一次結束的正式電腦對戰，包含認輸。中途重開、練習及線上對戰都不會取代它。</p>
         </>}
         <h3>線上對戰</h3>
@@ -126,14 +134,17 @@ export const defaults = {
   quality: 'auto' as Quality, dialogue: true, frequency: 'normal' as Frequency, voice: true, voiceConfigured: true, voiceLevel: 70,
   track: 'bamboo' as Track, sfxLevel: 80, musicLevel: 50,
 }
-export function Settings({ prefs, update, stats, classicStats, variant, online }: {
+export function Settings({ prefs, update, stats, dualStats, classicStats, variant, online, legacy, opponentName = '玄機子', sampleUrl }: {
   prefs: typeof defaults, update: (s: typeof defaults) => void, stats: Stats, classicStats: Stats, variant: Variant, online: boolean,
+  dualStats: Stats, legacy: boolean, opponentName?: string, sampleUrl?: string,
 }) {
   const [group, setGroup] = useState(variant)
+  const [oldRules, setOldRules] = useState(legacy)
+  const record = group === 'classic' ? classicStats : oldRules ? dualStats : stats
   const previewLevel = !online && prefs.dialogue && prefs.voice ? prefs.voiceLevel / 100 : 0
   useEffect(() => setVoiceVolume(previewLevel), [previewLevel])
   useEffect(() => stopVoice, [])
-  const labels = { sound: '對局音效', music: '背景配樂', hints: '標示可走位置', motion: '動態效果', dialogue: '玄機子對話', voice: '玄機子語音', autoFullscreen: '手機自動全螢幕' }
+  const labels = { sound: '對局音效', music: '背景配樂', hints: '標示可走位置', motion: '動態效果', dialogue: opponentName + '對話', voice: opponentName + '語音', autoFullscreen: '手機自動全螢幕' }
   const toggle = (key: keyof typeof labels) =>
     <button className="option" role="switch" aria-checked={prefs[key]} onClick={() => update({ ...prefs, [key]: !prefs[key] })}>
       {labels[key]} <span className="switch"/>
@@ -170,26 +181,30 @@ export function Settings({ prefs, update, stats, classicStats, variant, online }
       <p className="ensemble">裝置無法顯示 3D 時，自動使用省電棋子。</p>
     </div>
     <div>
-      {toggle('dialogue')}
-      {prefs.dialogue && <>
+      {!online && toggle('dialogue')}
+      {!online && prefs.dialogue && <>
         <label>主動發言
           <select aria-label="主動發言" value={prefs.frequency} onChange={e => update({ ...prefs, frequency: e.target.value as Frequency })}>
             <option value="quiet">安靜</option><option value="normal">一般</option><option value="chatty">健談</option>
           </select>
         </label>
-        <p className="ensemble">電腦對戰時，點玄機子的頭像或名字就能接話。</p>
+        <p className="ensemble">電腦對戰時，點{opponentName}的頭像或名字就能接話。</p>
         <div className="voice-setting">
           {toggle('voice')}
-          {!online && <button className="voice-sample" aria-label="試聽玄機子" disabled={!previewLevel}
-            onClick={() => playVoice(voiceUrl({ cue: 'open', index: 0 }), previewLevel)}><Volume2/>試聽</button>}
+          <button className="voice-sample" aria-label={'試聽' + opponentName} disabled={!previewLevel}
+            onClick={() => playVoice(sampleUrl ?? voiceUrl({ cue: 'open', index: 0 }), previewLevel)}><Volume2/>試聽</button>
         </div>
         {volume('voiceLevel', '語音音量')}
       </>}
       <h3>本機戰績</h3>
       <VariantPicker value={group} change={setGroup} label="戰績玩法"/>
+      {group === 'seals' && <div className="seal-stats" role="group" aria-label="奪印戰績">
+        <button aria-pressed={!oldRules} onClick={() => setOldRules(false)}>五印制</button>
+        <button aria-pressed={oldRules} onClick={() => setOldRules(true)}>舊版三印</button>
+      </div>}
       {(['easy', 'normal', 'hard', 'legacy', 'online'] as const).map(k => {
-        if ((online && k !== 'online') || (k === 'legacy' && group === 'classic')) return null
-        const { win, lose, draw } = (group === 'classic' ? classicStats : stats)[k]
+        if ((online && k !== 'online') || (k === 'legacy' && (group === 'classic' || !oldRules))) return null
+        const { win, lose, draw } = record[k]
         const total = win + lose + draw
         const label = k === 'online' ? '線上對戰' : k === 'legacy' ? '未分級' : levels[k]
         return <p key={k} className="stats" data-category={k}>
@@ -197,7 +212,7 @@ export function Settings({ prefs, update, stats, classicStats, variant, online }
           <span>{total ? Math.round(win / total * 100) + '%' : '—'}</span>
         </p>
       })}
-      <p className="minor">勝率以勝局除以總局數，包含和局。{!online && '舊版電腦戰績列為未分級，練習局不列入。'}</p>
+      <p className="minor">勝率以勝局除以總局數，包含和局。{!online && '練習局不列入。'}{!online && group === 'seals' && oldRules && '早期未記錄難度的對局列為未分級。'}</p>
     </div>
   </div>
 }
@@ -219,8 +234,8 @@ export function HistoryPanel({ game, seat, dice, label }: {
   const current = board.history.at(-1)
   return <>
     <div className="replay-title">
-      <span>{variants[game.variant ?? 'seals']} · {label}</span>
-      {game.result && <b>{resultText(game.result, seat)}{!classic && <> · {game.scores[seat]} 比 {game.scores[opposite(seat)]}</>}</b>}
+      <span>{variants[game.variant ?? 'seals']}{isLegacy(game) && '（舊版三印）'} · {label}</span>
+      {game.result && <b>{resultText(game.result, seat, game)}{!classic && <> · {game.scores[seat]} 比 {game.scores[opposite(seat)]}</>}</b>}
     </div>
     {dice ? <DiceSummary dice={dice} seat={seat}/> :
       <p className="center">{(game.history[0]?.seat ?? game.turn) === seat ? '我方先手' : '對手先手'}</p>}
@@ -236,7 +251,7 @@ export function HistoryPanel({ game, seat, dice, label }: {
     {game.result && n > 0 && <button className="jump" onClick={() => set(n)}>{finalMove ? '跳到決勝手' : '跳到最後一手'}</button>}
     <p className="center">{current ? (current.seat === seat ? '我方' : '對手') + ' · ' + formatMove(current) : '開局 · 尚未翻棋'}</p>
     {!classic && ([seat, opposite(seat)]).map(s => <div key={s} className="replay-skills">
-      <b>{s === seat ? '我方' : '對手'}靈印　{board.scores[s]}</b>
+      <b>{s === seat ? '我方' : '對手'}靈印　{board.scores[s]} / {winScore(board)}</b>
       <span>已用　{board.used[s].map(spell => spells[spell].title).join('、') || '無'}</span>
     </div>)}
     <Captured game={board} side="red"/><Captured game={board} side="black"/>
@@ -288,12 +303,13 @@ export function Lobby({ net, invite, initial }: { net: Network, invite: string, 
 }
 
 export const reasons: Record<Result['reason'], string> = {
-  seals: '集齊三枚靈印', blocked: '無棋可走', elimination: '棋子已全數被吃',
+  seals: '集齊五枚靈印', blocked: '無棋可走', elimination: '棋子已全數被吃',
   repetition: '三次重複局面', quiet: '連續 60 手未吃子或翻棋', resign: '認輸',
   disconnect: '斷線逾時', agreement: '雙方同意和棋', timeout: '行棋逾時',
 }
-export function resultText(result: Result, seat: Seat) {
+export function resultText(result: Result, seat: Seat, game: Game) {
   if (result.winner == null) return reasons[result.reason]
   const active = result.reason === 'seals' ? result.winner : opposite(result.winner)
-  return (active === seat ? '我方' : '對手') + reasons[result.reason]
+  const reason = result.reason === 'seals' && isLegacy(game) ? '集齊三枚靈印' : reasons[result.reason]
+  return (active === seat ? '我方' : '對手') + reason
 }

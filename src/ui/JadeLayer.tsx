@@ -1,14 +1,18 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useContext, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import {
   Color, DynamicDrawUsage, InstancedMesh, Matrix4, Object3D, OrthographicCamera, PlaneGeometry,
   Scene, ShaderMaterial, WebGLRenderer, type CanvasTexture,
 } from 'three'
 import { JadeQuality } from './jadeQuality.ts'
 import { HEIGHT, WIDTH, type Game } from '../game/rules.ts'
-import { engravings, faceIndex, jadeMaterial, stoneGeometry } from './jadeMaterial.ts'
+import { travelTime } from '../game/motion.ts'
+import { PieceTheme } from '../appearance.ts'
+import { engravings, faceIndex, jadeMaterial, setFinish, stoneGeometry, type Finish } from './jadeMaterial.ts'
 
 export type Quality = 'auto' | 'high' | 'standard' | 'low'
 interface View { game: Game, chosen?: number | null, motion: boolean }
+interface SceneView extends View { finish: Finish }
+const sheen = 185
 const clamp = (n: number) => Math.min(1, Math.max(0, n))
 const ease = (n: number) => n * n * (3 - 2 * n)
 // Shift the pair of exchange arcs inward near an edge. Both counters need
@@ -18,13 +22,13 @@ function arc(position: number, offset: number, cells: number) {
   return Math.max(-limit, Math.min(limit, position)) + offset
 }
 
-function sceneFor(canvas: HTMLCanvasElement, gl: WebGL2RenderingContext, atlas: CanvasTexture, high: boolean) {
+function sceneFor(canvas: HTMLCanvasElement, gl: WebGL2RenderingContext, atlas: CanvasTexture, high: boolean, software: boolean) {
   const renderer = new WebGLRenderer({ canvas, context: gl, alpha: true, antialias: true })
   renderer.debug.onShaderError = () => { throw Error('Jade material unavailable') }
   const scene = new Scene()
   const camera = new OrthographicCamera(-WIDTH/2, WIDTH/2, HEIGHT/2, -HEIGHT/2, .1, 12)
   camera.position.z = 8
-  const stones = new InstancedMesh(stoneGeometry(high), jadeMaterial(atlas, high), WIDTH * HEIGHT)
+  const stones = new InstancedMesh(stoneGeometry(high, software && !high), jadeMaterial(atlas, high), WIDTH * HEIGHT)
   const shadows = new InstancedMesh(new PlaneGeometry(1.05, 1.05), new ShaderMaterial({
     transparent: true, depthWrite: false,
     vertexShader: `
@@ -61,6 +65,7 @@ function sceneFor(canvas: HTMLCanvasElement, gl: WebGL2RenderingContext, atlas: 
   }
   const retained = !!gl.getContextAttributes()?.preserveDrawingBuffer
   let repaint = true
+  let applied: Finish | undefined
   let width = 0, height = 0
 
   // One world unit per cell. Include both the previous and current position,
@@ -113,16 +118,22 @@ function sceneFor(canvas: HTMLCanvasElement, gl: WebGL2RenderingContext, atlas: 
     renderer.render(scene, camera)
   }
 
-  function draw({ game, chosen }: View, elapsed: number, selectionTime: number) {
+  function draw({ game, chosen, finish }: SceneView, elapsed: number, selectionTime: number) {
+    if (applied !== finish) {
+      // All designs share one program, mesh and atlas. Redraw stationary
+      // stones exactly once when a different inlay is selected.
+      setFinish(stones.material, finish)
+      applied = finish
+      repaint = true
+    }
     const last = game.history.at(-1)
     const action = last?.action
-    const duration = action?.type === 'flip' ? (action.second == null ? 390 : 410)
-      : action?.skill === 'swap' ? 380 : action?.skill === 'diagonal' ? 270 : last?.captured ? 290 : 250
-    const t = clamp(elapsed / duration)
+    const duration = travelTime(last)
+    const t = duration ? clamp(elapsed / duration) : 1
     const slide = ease(t)
-    const pick = ease(clamp(selectionTime / 120))
+    const pick = ease(clamp(selectionTime / 78))
     const reward = last?.claimed != null || last?.captured || game.result?.winner != null
-    const gleamEnd = duration + (reward ? 460 : 0)
+    const gleamEnd = duration + (reward ? sheen : 0)
     let animating = false
 
     // Double reveals and swaps can affect opposite corners. Keep two small
@@ -154,7 +165,7 @@ function sceneFor(canvas: HTMLCanvasElement, gl: WebGL2RenderingContext, atlas: 
       const flip = action?.type === 'flip' && (at === action.at || at === action.second)
       const swap = action?.type === 'move' && action.skill === 'swap' && at === action.from
       const moving = action?.type === 'move' && at === action.to
-      const active = (chosenHere && selectionTime < 380) || ((flip || swap) && t < 1) || (moving && elapsed < gleamEnd)
+      const active = (chosenHere && selectionTime < sheen) || ((flip || swap) && t < 1) || (moving && elapsed < gleamEnd)
       pose.changed = active || pose.active || pose.id !== id || pose.picked !== chosenHere
       if (!pose.changed) continue
       if (pose.id !== -1) include(pose.x, pose.y)
@@ -168,7 +179,7 @@ function sceneFor(canvas: HTMLCanvasElement, gl: WebGL2RenderingContext, atlas: 
       let lift = chosenHere ? pick : 0
       let depth = lift * .14
       let roll = id ? 0 : Math.PI
-      let gleam = chosenHere ? clamp(selectionTime / 380) : 1
+      let gleam = chosenHere ? clamp(selectionTime / sheen) : 1
       if (flip && t < 1) {
         lift = 4 * t * (1 - t)
         depth = .5 * lift
@@ -189,7 +200,7 @@ function sceneFor(canvas: HTMLCanvasElement, gl: WebGL2RenderingContext, atlas: 
             y = arc(y, dx * bend, HEIGHT)
           }
         }
-        if (moving && reward && !chosenHere) gleam = clamp((elapsed - duration) / 460)
+        if (moving && reward && !chosenHere) gleam = clamp((elapsed - duration) / sheen)
       }
       pose.x = x
       pose.y = y
@@ -222,7 +233,9 @@ function sceneFor(canvas: HTMLCanvasElement, gl: WebGL2RenderingContext, atlas: 
       renderer.initTexture(atlas)
     },
     resize(cssWidth: number, scale: number) {
-      const ratio = Math.max(high ? 1.8 : 1.3, Math.min(window.devicePixelRatio || 1, high ? 2.5 : 1.6))
+      // Software rasterizers already multisample the board. Avoid an extra
+      // supersampling pass if the user explicitly forces standard 3D.
+      const ratio = software && !high ? 1 : Math.max(high ? 1.8 : 1.3, Math.min(window.devicePixelRatio || 1, high ? 2.5 : 1.6))
       const limit = high ? 2304 : 1360
       const base = Math.min(limit, cssWidth * ratio)
       const next = Math.round(Math.max(Math.min(cssWidth, limit), base * scale))
@@ -246,15 +259,16 @@ function sceneFor(canvas: HTMLCanvasElement, gl: WebGL2RenderingContext, atlas: 
 // The HTML pieces stay in place until a complete frame succeeds. Never put
 // gameplay, hit testing, board coordinates or the unseen deck in the renderer.
 export function JadeLayer({ quality, game, motion, chosen }: View & { quality: Quality }) {
+  const finish = useContext(PieceTheme)
   const element = useRef<HTMLCanvasElement>(null)
-  const state = useRef<View>({ game, chosen, motion })
-  const refresh = useRef<(previous: View) => void>(undefined)
+  const state = useRef<SceneView>({ game, chosen, motion, finish })
+  const refresh = useRef<(previous: SceneView) => void>(undefined)
   const [fallback, setFallback] = useState(false)
   useLayoutEffect(() => {
     const previous = state.current
-    state.current = { game, chosen, motion }
+    state.current = { game, chosen, motion, finish }
     refresh.current?.(previous)
-  }, [game, chosen, motion])
+  }, [game, chosen, motion, finish])
   useEffect(() => {
     const canvas = element.current
     if (!canvas) return
@@ -287,6 +301,7 @@ export function JadeLayer({ quality, game, motion, chosen }: View & { quality: Q
         }
         if (!cssWidth) return
         const active = scene.draw(current, step, selection)
+        if (canvas!.dataset.finish !== current.finish) canvas!.dataset.finish = current.finish
         if (!canvas!.dataset.ready) canvas!.dataset.ready = 'true'
         if (policy && prevFrame && animate) policy.sample(now - prevFrame)
         prevFrame = active ? now : 0
@@ -316,11 +331,12 @@ export function JadeLayer({ quality, game, motion, chosen }: View & { quality: Q
       gl = canvas.getContext('webgl2', { alpha:true, antialias:true, preserveDrawingBuffer:true })
       if (!gl) return fail()
       const debug = gl.getExtension('WEBGL_debug_renderer_info')
-      if (quality === 'auto' && debug && /swiftshader|llvmpipe|software rasterizer/i.test(gl.getParameter(debug.UNMASKED_RENDERER_WEBGL))) return fail()
+      const software = !!debug && /swiftshader|llvmpipe|software rasterizer/i.test(gl.getParameter(debug.UNMASKED_RENDERER_WEBGL))
+      if (quality === 'auto' && software) return fail()
       atlas = await engravings(canvas)
       if (disposed) { atlas.dispose(); return }
       const high = quality === 'high' || (quality === 'auto' && !matchMedia('(pointer:coarse)').matches)
-      scene = sceneFor(canvas, gl, atlas, high)
+      scene = sceneFor(canvas, gl, atlas, high, software)
       canvas.dataset.quality = high ? 'high' : 'standard'
       refresh.current = previous => {
         const next = state.current

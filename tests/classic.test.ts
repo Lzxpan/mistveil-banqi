@@ -83,15 +83,18 @@ test('經典走過靈印起點不重設重複局面，三次重複或六十手�
 })
 
 test('未標模式的舊局與指定靈印模式可用相同棋術、奪印並保留相同棋譜', () => {
-  const old = createMatch(0, () => 0)
+  const old = createMatch(0, () => 0, 'seals', 'dual3')
   delete old.game.variant
-  const current = createMatch(0, () => 0, 'seals')
+  delete old.game.ruleset
+  const current = createMatch(0, () => 0, 'seals', 'dual3')
   const actions: Action[] = [
     { type: 'flip', at: 0 }, { type: 'flip', at: 1, second: 2 },
     { type: 'move', from: 0, to: 9, skill: 'swap' },
   ]
-  const resumed = actions.reduce(applyAction, old)
-  assert.deepEqual(resumed, actions.reduce(applyAction, current))
+  const resumed = actions.reduce((match, action) => applyAction(match, action), old)
+  const explicit = actions.reduce((match, action) => applyAction(match, action), current)
+  assert.deepEqual({ ...resumed.game, ruleset: 'dual3' }, explicit.game)
+  assert.deepEqual(resumed.deck, explicit.deck)
   assert.deepEqual(resumed.game.scores, [1, 0])
   assert.deepEqual(resumed.game.seals, [20, 22])
 })

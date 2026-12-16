@@ -44,6 +44,14 @@
   white-space: nowrap;
 }
 .seal-routes > span { letter-spacing: .07em }
+.current-seal strong {
+  display: flex;
+  gap: .32em;
+  align-items: center;
+  color: #a9ffea;
+  font: 600 clamp(13px, 1.72cqw, 22px)/1.35 Georgia, var(--serif);
+}
+.current-seal .jewel { width: 1.1em; height: 1.2em }
 .seal-routes button {
   min-width: clamp(85px, 14.5cqw, 125px);
   min-height: clamp(32px, 4.1cqw, 40px);

@@ -1,0 +1,81 @@
+/* A setting may borrow a table or counters from any other world. Bind the
+   surface at the nearest data-board node so miniature previews stay accurate. */
+.app:not([data-scene=jade]) :is(.morning,.landscape) { --painting:var(--artwork) }
+.app:not([data-scene=jade]) .landscape {
+  background:linear-gradient(180deg,#06152722 40%,#07141b42 70%,#031722a6),var(--artwork) center/cover;
+}
+.app:not([data-scene=jade]) .table { --wash:linear-gradient(90deg,#061922db,#072331d4) }
+.app:not([data-scene=jade]) .table-footer { background:linear-gradient(transparent,#031723c7 15%,#031723a1 90%,transparent) }
+.app:not([data-scene=jade]) .morning::after { content:''; position:absolute; inset:0; background:radial-gradient(ellipse at 50% 35%,#fffbe6b0,transparent 48%) }
+.app:is([data-scene=neon],[data-scene=sea],[data-scene=sand],[data-scene=snow]) .morning::after { background:radial-gradient(ellipse at 50% 40%,#010822ad,transparent 68%) }
+.app:is([data-scene=neon],[data-scene=sea],[data-scene=sand],[data-scene=snow]) .cover h1 { filter:drop-shadow(0 3px 4px #020c20) }
+.app:is([data-scene=neon],[data-scene=sea],[data-scene=sand],[data-scene=snow]) .cover h1 img { filter:brightness(0) invert(99%) sepia(24%) }
+.app:is([data-scene=neon],[data-scene=sea],[data-scene=sand],[data-scene=snow]) .english { color:#fff6db; text-shadow:0 2px 3px #000 }
+.app:is([data-scene=neon],[data-scene=sea],[data-scene=sand],[data-scene=snow]) .english svg { color:#ffe697 }
+.app[data-scene=neon] .entrances button::before { background:linear-gradient(115deg,#24456e,#132852,#71247a) }
+.app[data-scene=forest] .entrances button::before { background:linear-gradient(115deg,#92582f,#7a321a,#9d673d) }
+.app[data-scene=snow] .entrances button::before { background:linear-gradient(115deg,#a72827,#6e1421,#a93230) }
+.app[data-scene=neon] .morning i { border-radius:0; height:3vh; width:1px; background:#68edff; animation:rain 1.8s linear infinite }
+.app[data-scene=sea] .morning i { background:#d4fbff4d; border:1px solid #fffd; height:1.4vh; aspect-ratio:1; border-radius:50%; animation-direction:reverse }
+.app[data-scene=snow] .morning i { background:white; aspect-ratio:1; border-radius:50%; box-shadow:0 0 6px white }
+.app[data-scene=sky] .morning i { background:#ffa9b4 }
+.app[data-scene=forest] .morning i { background:#c1ee60 }
+.app[data-scene=neon] .landscape i { background:#9dfdff; box-shadow:0 0 5px #00e5ff }
+.app[data-scene=snow] .landscape i, .app[data-scene=sea] .landscape i { background:white; box-shadow:0 0 5px #80ecff }
+@keyframes rain { from { transform:translateX(12vw) rotate(8deg) } to { transform:translateY(110dvh) rotate(8deg) } }
+
+[data-board=neon] {
+  --edge:#7addff; --rail-bg:linear-gradient(105deg,#172853,#2d4474,#161e48 60%,#7f326f);
+  --line:#5296bd; --face:
+    radial-gradient(circle,#65f1ff69 0 1px,transparent 2px) 0 0/3.125% 6.25%,
+    repeating-linear-gradient(135deg,#77deff0c 0 1px,transparent 1px 8px),
+    linear-gradient(125deg,#172450,#094465 48%,#3c215c 100%);
+}
+[data-board=forest] {
+  --edge:#ffe698; --rail-bg:linear-gradient(125deg,#5b732a,#254b35 50%,#6f893e);
+  --line:#83481d; --face:
+    repeating-linear-gradient(90deg,transparent 0 12.5%,#d3751a22 12.5% 25%),
+    linear-gradient(125deg,#ffdc8ea6,#eeab69b8),url('/art/wood.webp') center/cover;
+}
+[data-board=sky] {
+  --edge:#fff0af; --rail-bg:linear-gradient(110deg,#976632,#f1bd66 35%,#ad7024 75%,#c69451);
+  --line:#9b7d45; --face:
+    radial-gradient(ellipse at 22% 14%,#ffefef88,transparent 54%),
+    linear-gradient(140deg,#fff5e9d9,#d8d8f5bd 37%,#c1e4e1a6 73%,#fef5ddd6),url('/art/jade-face.webp') center/cover;
+}
+[data-board=sea] {
+  --edge:#f3e8c7; --rail-bg:linear-gradient(120deg,#12746e,#10344b,#307e89 67%,#25426c);
+  --line:#13505c; --face:
+    repeating-radial-gradient(ellipse at 10% 130%,#94fafa14 0 1px,transparent 1.5px 12px),
+    linear-gradient(143deg,#378da4be,#65b8af9c 34%,#316694a8 70%,#27a1a8af),url('/art/jade.webp') center/cover;
+}
+[data-board=sand] {
+  --edge:#f9cf73; --rail-bg:linear-gradient(130deg,#8b511a,#df9a39,#8c4c18 53%,#c98e37);
+  --line:#c89650; --face:
+    repeating-radial-gradient(circle at center,transparent 0 3.55cqw,#c497471f 3.6cqw 3.74cqw),
+    conic-gradient(from 45deg,#322837,#172941,#101b33,#342636,#322837);
+}
+[data-board=snow] {
+  --edge:#ffc884; --rail-bg:linear-gradient(120deg,#ae3e26,#510a17 30%,#992121 67%,#430215);
+  --line:#e59660; --face:
+    linear-gradient(30deg,#ffc89d09 12%,transparent 12.5%,transparent 87%,#ffc89d09 87.5%) 0 0/2.4cqw 4cqw,
+    linear-gradient(135deg,#60141afd,#a82b20ed 41%,#952328ec 69%,#48081bf5),url('/art/wood.webp') center/cover;
+}
+[data-board=jade] { --edge:initial; --rail-bg:initial; --line:initial; --face:initial }
+.app .match .wood, .app dialog .wood { background:var(--rail-bg, linear-gradient(#442416c9,#431706bf) center/cover),url('/art/wood.webp') center/cover }
+.app .wood::before { border-color:var(--edge,#d79c50) }
+.app .wood .filigree { color:var(--edge,#ffd891) }
+.app .wood .grid {
+  background:var(--face, linear-gradient(125deg,#f8ce9033,#5d280f18),linear-gradient(#cf9250a6,#b0794599),url('/art/wood.webp') center/cover);
+  box-shadow:0 0 0 .16cqw #311a12,0 0 0 .26cqw var(--edge,#d6a95e),inset 0 0 2cqw .62cqw #22110379;
+}
+.app .grid .square {
+  box-shadow:0 0 0 .085cqw var(--line,#461f0d), inset 0 0 .1cqw .08cqw var(--line,#3b1908), inset .14cqw .23cqw .12cqw #ffe7aa65;
+}
+.app .board-files span,.app .board-ranks span { background:radial-gradient(ellipse closest-side,#14131cbd 55%,transparent) }
+[data-scene=neon] .seal-frame { outline:1px solid #fffbe1 }
+@media(max-width:620px) {
+  .cover-tools button { padding-inline:8px; gap:4px; font-size:13px; letter-spacing:0 }
+  .cover-tools { padding-inline:3px }
+}
+@media(max-width:540px) { .cover-tools button:not(:first-child) svg { display:none } }

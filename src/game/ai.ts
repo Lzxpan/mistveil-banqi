@@ -1,9 +1,10 @@
 import {
-  COUNTS, HEIGHT, RANKS, WIDTH, WIN_SCORE, applyAction, canCapture, isPiece, legalActions,
+  HEIGHT, WIDTH, winScore, applyAction, canCapture, isPiece, legalActions,
   positionKey, skillTargets, targets,
   type Action, type Game, type Match, type Piece, type Rank, type Seat,
 } from './rules.ts'
 
+import { moveOutcomes, unseen } from './search.ts'
 import { chooseHard } from './hard.ts'
 
 export type Difficulty = 'easy' | 'normal' | 'hard'
@@ -13,26 +14,11 @@ const VALUE: Record<Rank, number> = {
   king: 430, guard: 330, elephant: 255, rook: 205, horse: 165, cannon: 285, pawn: 100,
 }
 const WIN = 100_000
-const SEAL_VALUE = [0, 420, 1060]
+const SEAL_VALUE = [0, 420, 1060, 1850, 2800]
 const distance = (a: number, b: number) =>
   Math.abs(a % WIDTH - b % WIDTH) + Math.abs(Math.floor(a / WIDTH) - Math.floor(b / WIDTH))
 const nearestSeal = (game: Game, at: number) =>
   game.seals.length ? Math.min(...game.seals.map(s => distance(s, at))) : 0
-
-// Reconstruct the multiset solely from public information, never the host's deck.
-function unseen(game: Game): Piece[] {
-  if (!game.board.includes('hidden')) return []
-  const known = game.board.filter(isPiece)
-  for (const { captured } of game.history) if (captured) known.push(captured)
-  const bag: Piece[] = []
-  for (const side of ['red', 'black'] as const) {
-    for (const rank of RANKS) {
-      const count = COUNTS[rank] - known.filter(p => p.side === side && p.rank === rank).length
-      for (let i = 0; i < count; i++) bag.push({ side, rank })
-    }
-  }
-  return bag
-}
 
 // Spread samples across the whole bag. A second draw is always without replacement.
 // Every flip candidate is judged against the same set of possible outcomes.
@@ -141,7 +127,7 @@ function evaluate({ game, deck }: Match, includeInitiative = true): number {
     if (!classic) {
       moves.push(...skillTargets(game, from, 'diagonal'))
       const claim = canSwap || moves.some(to => game.seals.includes(to))
-      if (claim && game.scores[me] === WIN_SCORE - 1) return WIN - 100
+      if (claim && game.scores[me] === winScore(game) - 1) return WIN - 100
       if (claim) initiative = Math.max(initiative, 350)
     }
     for (const to of moves) {
@@ -164,8 +150,8 @@ export function chooseAction(game: Game, difficulty: Difficulty, rng = Math.rand
   if (!options.length) throw new Error('沒有合法著法')
   if (options.length === 1) return options[0]!
   const deck = unseen(game)
-  const candidates = moves.map(action => ({ action, match: applyAction({ game, deck }, action) }))
-  const win = candidates.find(c => c.match.game.result?.winner === game.turn)
+  const candidates = moves.map(action => ({ action, outcomes: moveOutcomes({ game, deck }, action) }))
+  const win = candidates.find(c => c.outcomes[0]!.game.result?.winner === game.turn)
   if (win) return win.action
 
   if (difficulty === 'easy') {
@@ -180,7 +166,7 @@ export function chooseAction(game: Game, difficulty: Difficulty, rng = Math.rand
   const roots = options.map((action, i) => {
     const outcomes = action.type === 'flip'
       ? samples.map(deck => applyAction({ game, deck }, action))
-      : [candidates[i]!.match]
+      : candidates[i]!.outcomes
     let bonus = 0
     if (action.type === 'flip') {
       // Prefer opening a new front to indefinitely shuffling safe pieces.
@@ -209,8 +195,13 @@ export function chooseAction(game: Game, difficulty: Difficulty, rng = Math.rand
     for (const move of orderedMoves(match.game, false)) {
       alpha = Math.max(alpha, best)
       if (alpha >= beta) break
-      const child = applyAction(match, move)
-      best = Math.max(best, -search(child, depth - 1, -beta, -alpha))
+      const children = moveOutcomes(match, move, 4)
+      // Every random destination must contribute to the mean, so a chance
+      // node needs a full search window for each outcome.
+      const value = children.length === 1
+        ? -search(children[0]!, depth - 1, -beta, -alpha)
+        : -children.reduce((sum, child) => sum + search(child, depth - 1, -Infinity, Infinity), 0) / children.length
+      best = Math.max(best, value)
     }
     return best
   }

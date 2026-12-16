@@ -1,10 +1,17 @@
 import type { Action, Game, Seat, Variant } from './game/rules.ts'
 
-export const PROTOCOL = 4
+export const PROTOCOL = 5
 export const DICE_MS = 2600
 export const TURN_MS = 60_000
 export const RECONNECT_MS = 30_000
 export const ROOM_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'
+
+/** The only appearance data shared online is a built-in portrait ID. */
+export const AVATAR_IDS = ['player', 'xuan', 'ling', 'yan', 'tao', 'mo', 'yun', 'zero', 'xing', 'tuan', 'hu', 'che'] as const
+export type AvatarId = typeof AVATAR_IDS[number]
+export function isAvatarId(id: unknown): id is AvatarId {
+  return typeof id === 'string' && AVATAR_IDS.some(avatar => avatar === id)
+}
 
 export type Preference = 'first' | 'second'
 export type DiceRoll = { faces: [number, number]; at: number }
@@ -18,9 +25,10 @@ export interface ChatMessage {
 }
 
 export type ClientMessage =
-  | { type: 'create' | 'match'; name?: string; version?: number; variant?: Variant }
-  | { type: 'join'; code: string; name?: string; version?: number }
-  | { type: 'resume'; code: string; token: string; version?: number }
+  | { type: 'create' | 'match'; name?: string; version?: number; variant?: Variant; avatarId?: AvatarId }
+  | { type: 'join'; code: string; name?: string; version?: number; avatarId?: AvatarId }
+  | { type: 'resume'; code: string; token: string; version?: number; avatarId?: AvatarId }
+  | { type: 'avatar'; avatarId: AvatarId }
   | { type: 'roll'; round: number; attempt: number }
   | { type: 'order'; round: number; preference: Preference }
   | { type: 'chat'; round: number; text: string }
@@ -29,6 +37,8 @@ export type ClientMessage =
 
 export interface RoomPlayer {
   name: string
+  /** 第一局首擲後或再戰開局後鎖定，後續更換於下一局生效。 */
+  avatarId: AvatarId
   online: boolean
   /** 斷線寬限的截止時間，毫秒。主動離房時為 null。 */
   reconnectUntil: number | null

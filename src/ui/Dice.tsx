@@ -42,11 +42,11 @@ export function DiceSummary({ dice, seat }: { dice: DiceState | null, seat: Seat
 }
 
 type Props = {
-  dice: DiceState, seat: Seat, online: boolean, motion: boolean, blocked: boolean, disabled: boolean, offset: number,
+  opponentName: string, dice: DiceState, seat: Seat, online: boolean, motion: boolean, blocked: boolean, disabled: boolean, offset: number,
   roll: (attempt: number) => void,
 }
 
-export function DiceStage({ dice, seat, online, motion, blocked, disabled, offset, roll }: Props) {
+export function DiceStage({ opponentName, dice, seat, online, motion, blocked, disabled, offset, roll }: Props) {
   const rival = opposite(seat)
   const mine = dice.rolls[seat], theirs = dice.rolls[rival]
   const [skipThrough, skip] = useState(-1)
@@ -104,7 +104,7 @@ export function DiceStage({ dice, seat, online, motion, blocked, disabled, offse
     const at = self ? meAt : otherAt
     const active = rolling(at)
     const shown = r && !active
-    const label = self ? '我方' : online ? '對手' : '玄機子'
+    const label = self ? '我方' : online ? '對手' : opponentName
     const state = !r ? 'ready' : active ? 'rolling' : 'settled'
     return <div className={'dice-side ' + (self ? 'ivory ' : 'jade ') + state + (revealed && winner === s ? ' leads' : '')}
       data-seat={s} data-total={shown ? total(r) : undefined}>
@@ -127,7 +127,7 @@ export function DiceStage({ dice, seat, online, motion, blocked, disabled, offse
         canRoll ? <button className="primary" disabled={disabled} onClick={() => roll(dice.attempt + Number(canRetry))}>
           {reroll ? <><RotateCcw/>重新擲骰</> : <><Dices/>開始擲骰</>}</button> :
         spinning ? <button className="secondary" onClick={() => skip(lastAt + delay)}>略過動畫</button> :
-        <p role="status">{!theirs ? '等待對手擲骰…' : tie ? '同點，雙方重擲' : winner === seat ? '你先手' : online ? '對手先手' : '玄機子先手'}</p>}
+        <p role="status">{!theirs ? '等待對手擲骰…' : tie ? '同點，雙方重擲' : winner === seat ? '你先手' : online ? '對手先手' : opponentName + '先手'}</p>}
     </div>
     {canRetry && <span className="dice-tie">同點</span>}
   </section>

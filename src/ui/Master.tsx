@@ -3,14 +3,17 @@ import { ChevronLeft, ChevronRight, MessageCircle, History, Volume2, X } from 'l
 import { advance, newConversation, repliesFor, responses, say, type Conversation, type Frequency, type Remark, type Reply } from '../game/conversation.ts'
 import { sayings } from '../game/sayings.ts'
 import type { Game } from '../game/rules.ts'
+import { sampleText, sampleUrl, type Character } from '../appearance.ts'
 import { playVoice, stopVoice } from '../audio.ts'
 
 // Standalone embeds each clip separately. On Pages, request just the spoken line.
-export function voiceUrl({ cue, index }: Remark) {
+type Played = Remark & { speaker?: Character }
+export function voiceUrl({ cue, index, speaker }: Played) {
+  if (speaker && speaker !== 'xuan') return sampleUrl(speaker,index)
   const key = cue + index
   return document.getElementById('voice-' + key)?.textContent || import.meta.env.BASE_URL + 'voice/a3/' + key + '.mp3'
 }
-export const quote = ({cue,index}: Remark) => sayings[cue][index]
+export const quote = ({cue,index,speaker}: Played) => speaker && speaker !== 'xuan' ? sampleText(speaker,index) : sayings[cue][index]
 type Prefs = { dialogue: boolean, frequency: Frequency, voice: boolean, voiceLevel: number }
 const shortReply = { retort: '別得意', thanks: '好棋！', challenge: '接招吧', mercy: '讓我吧' }
 const storageKey = 'mist-conversations-v1'
@@ -27,10 +30,11 @@ function storeLog(log: Conversation) {
 }
 
 type View = 'closed' | 'line' | 'choices' | 'log'
-export function useMaster(id: string, game: Game, opening: boolean, enabled: boolean, prefs: Prefs) {
+export function useMaster(gameId: string, game: Game, opening: boolean, enabled: boolean, prefs: Prefs, speaker: Character) {
+  const id = speaker === 'xuan' ? gameId : gameId + '/' + speaker
   const memo = useRef<Conversation | null>(null)
   const [view, setView] = useState<View>('closed')
-  const [latest, setLatest] = useState<Remark>()
+  const [latest, setLatest] = useState<Played>()
   const [offset, setOffset] = useState(0)
   const timer = useRef(0)
   // Moving needs the board prompt back, but let the spoken line finish.
@@ -42,7 +46,7 @@ export function useMaster(id: string, game: Game, opening: boolean, enabled: boo
     stopVoice()
     hide()
   }, [hide])
-  const show = useCallback((line: Remark) => {
+  const show = useCallback((line: Played) => {
     setLatest(line)
     setView('line')
     // The four-second visual hint and the audio clip have independent lifetimes.
@@ -73,10 +77,27 @@ export function useMaster(id: string, game: Game, opening: boolean, enabled: boo
       }
     }
     const log = memo.current
+    // During casting, use only the recorded takes, never substitute the master's voice.
+    if (speaker !== 'xuan') {
+      const move = game.history.at(-1)
+      const lost = !log.ended && game.result?.winner === 0
+      const proud = !game.result && move?.seat === 1 && (move.claimed != null ||
+        (speaker !== 'tuan' && move.captured)) && game.history.length > log.highWater && !log.count
+      log.highWater = Math.max(log.highWater,game.history.length)
+      log.ended = !!game.result
+      if (lost || proud) {
+        const take: Played = { cue: lost ? 'lose' : 'cpuSeal', index: lost ? 1 : 0, speaker }
+        log.count++
+        log.recent.push(take)
+        if (!document.hidden) show(take)
+      }
+      storeLog(log)
+      return
+    }
     const line = advance(log, game, opening, prefs.frequency, Date.now())
     storeLog(log)
     if (line && !document.hidden) show(line)
-  }, [id, game, opening, enabled, prefs.dialogue, prefs.frequency, close, show])
+  }, [id, game, opening, enabled, prefs.dialogue, prefs.frequency, close, show, speaker])
   useEffect(() => {
     const onVisibilityChange = () => { if (document.hidden) close() }
     const esc = (e: KeyboardEvent) => {

@@ -1,4 +1,4 @@
-import type { Game } from './rules.ts'
+import { type Game, winScore, isLegacy } from './rules.ts'
 import { sayings, type Cue } from './sayings.ts'
 
 export type Frequency = 'quiet' | 'normal' | 'chatty'
@@ -33,16 +33,18 @@ export function repliesFor(cue?: Cue): Reply[] {
 }
 
 // Use only events both players can see. Never ask the search engine what will happen.
-export function reaction({ history, scores, variant }: Game, rng = Math.random): Cue {
+export function reaction(game: Game, rng = Math.random): Cue {
+  const { history, scores, variant } = game
+  const critical = winScore(game) - 1
   const last = history.at(-1)!
   const before = history.at(-2)
   const human = last.seat === 0
   const skill = last.action.type === 'flip' ? last.secondPiece : last.action.skill
   if (last.claimed != null && variant !== 'classic') {
     if (human && before?.claimed != null) return 'surprise'
-    if (scores[last.seat] === 2) {
+    if (scores[last.seat] === critical) {
       if (!human) return 'cpuTwo'
-      return scores[1] < 2 && rng() < .5 ? 'plead' : 'humanTwo'
+      return scores[1] < critical && rng() < .5 ? 'plead' : 'humanTwo'
     }
     return human ? 'humanSeal' : 'cpuSeal'
   }
@@ -57,12 +59,24 @@ export function reaction({ history, scores, variant }: Game, rng = Math.random):
   if (variant === 'classic') {
     const lead = history.reduce((n, m) => n + (m.captured ? (m.seat === 0 ? 1 : -1) : 0), 0)
     if (lead >= 3) return 'plead'
-  } else if (scores[0] === 2 && scores[1] < 2) return 'plead'
+  } else if (scores[0] === critical && scores[1] < critical) return 'plead'
   return 'quiet'
 }
 
-export function say(log: Conversation, cue: Cue, rng = Math.random) {
-  const pool = sayings[cue].map((_,i) => i).filter(i => !log.seen.includes(cue + i))
+// A3 includes several literal references to the old count. Never mismatch a
+// subtitle with its recording or announce the first seal on a later claim.
+function fitsScore(cue: Cue, index: number, game?: Game) {
+  if (!game || isLegacy(game)) return true
+  if (cue === 'humanTwo') return index === 1
+  if (cue === 'cpuTwo') return index === 2
+  if (cue === 'humanSeal') return game.scores[0] === 1 || [0,1,4].includes(index)
+  if (cue === 'cpuSeal') return index !== 5 && (game.scores[1] === 1 || index >= 2)
+  if (cue === 'lose' && game.result?.reason === 'resign') return [1,5].includes(index)
+  return true
+}
+
+export function say(log: Conversation, cue: Cue, rng = Math.random, game?: Game) {
+  const pool = sayings[cue].map((_,i) => i).filter(i => fitsScore(cue, i, game) && !log.seen.includes(cue + i))
   // User-initiated conversations may exhaust a reply category. Never repeat
   // an unsolicited remark, even when undoing and trying a different line.
   if (!pool.length) {
@@ -105,7 +119,7 @@ export function advance(log: Conversation, game: Game, opening: boolean, frequen
     cue = reaction(game, rng)
     log.nextPly = n + min + Math.floor(rng() * span)
   }
-  const line = say(log, cue, rng)
+  const line = say(log, cue, rng, game)
   if (line) { log.count++; log.lastAt = now }
   return line
 }

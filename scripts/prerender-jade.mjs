@@ -22,14 +22,14 @@ try {
   page.on('pageerror', error => console.error(error))
   await page.goto(url)
   await page.waitForFunction(() => !!window.model)
-  const pieces = await page.evaluate(async () => {
+  const pieces = await page.evaluate(async requested => {
     const { THREE, jade } = window.model
     const canvas = document.querySelector('canvas')
     const atlas = await jade.engravings(canvas)
     // The HTML layer draws live text on these blank counters, including the
     // accessibility fallback when the game font is not available.
     atlas.image.getContext('2d').fillStyle = 'black'
-    for (const [x,y] of [[256,768],[0,256]]) atlas.image.getContext('2d').fillRect(x, y, 256, 256)
+    for (const [x,y] of [[256,1280],[0,768]]) atlas.image.getContext('2d').fillRect(x, y, 256, 256)
     const scene = new THREE.Scene()
     const camera = new THREE.OrthographicCamera(-.42,.42,.42,-.42,.1,5)
     camera.position.z = 2
@@ -39,24 +39,28 @@ try {
     const mesh = new THREE.InstancedMesh(jade.stoneGeometry(true), jade.jadeMaterial(atlas,true), 1)
     scene.add(mesh)
     const output = document.createElement('canvas')
-    output.width = output.height = 384
     const ctx = output.getContext('2d')
     const result = {}
-    for (const [side,id] of [['back',0],['red',1],['black',8]]) {
-      mesh.setMatrixAt(0, new THREE.Matrix4().makeRotationFromEuler(new THREE.Euler(-.365, id ? 0 : Math.PI, 0)))
-      mesh.setColorAt(0, new THREE.Color().setRGB(id,0,1))
-      mesh.instanceMatrix.needsUpdate = mesh.instanceColor.needsUpdate = true
-      renderer.render(scene,camera)
-      ctx.clearRect(0,0,384,384)
-      ctx.drawImage(canvas,0,0,384,384)
-      result[side] = output.toDataURL('image/webp',.97).split(',')[1]
+    for (const id of requested.length ? requested : jade.finishIds) {
+      jade.setFinish(mesh.material, id)
+      const size = id === 'jade' ? 384 : 256
+      output.width = output.height = size
+      for (const [side,face] of [['back',0],['red',1],['black',8]]) {
+        mesh.setMatrixAt(0, new THREE.Matrix4().makeRotationFromEuler(new THREE.Euler(-.365, face ? 0 : Math.PI, 0)))
+        mesh.setColorAt(0, new THREE.Color().setRGB(face,0,1))
+        mesh.instanceMatrix.needsUpdate = mesh.instanceColor.needsUpdate = true
+        renderer.render(scene,camera)
+        ctx.clearRect(0,0,size,size)
+        ctx.drawImage(canvas,0,0,size,size)
+        result[id + '-render-' + side] = output.toDataURL('image/webp',id === 'jade' ? .97 : .92).split(',')[1]
+      }
     }
     return result
-  })
+  }, process.argv.slice(2))
   for (const [side, data] of Object.entries(pieces)) {
     const raw = Buffer.from(data,'base64')
     if (raw.length < 5000 || raw.toString('ascii',8,12) !== 'WEBP') throw Error('Invalid WebP: ' + side)
-    writeFileSync('public/art/jade-render-' + side + '.webp', raw)
+    writeFileSync('public/art/' + side + '.webp', raw)
     console.log(side,raw.length)
   }
 } finally {

@@ -1,11 +1,14 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { applyAction, createMatch, glyph, legalActions, nextSeal, PATHS, type Action, type Game, type Match, type MoveRecord, type Piece, type Seat, type Skill, type Variant } from './rules.ts'
+import { applyAction, createMatch, glyph, isLegacy, legalActions, nextSeal, PATHS, positionKey, type Action, type Game, type Match, type MoveRecord, type Piece, type Seat, type Skill, type Variant } from './rules.ts'
+import { readAppearance } from '../appearance.ts'
 import type { Difficulty } from './ai.ts'
 import type { SearchRequest, SearchResult } from './worker.ts'
 import { diceLeader, endOfRoll, rollAgainstComputer } from './dice.ts'
+import { acceptsDraw } from './draw.ts'
+import { travelTime } from './motion.ts'
 import {
   CHANNEL, asPractice, beforeFirstRoll, blankStats, freshGame, getPractice, progress, sameVersion,
-  savePractice, unavailable, type Local, type Previous, type Stats, type Totals,
+  savePractice, unavailable, type Local, type Progress, type Totals,
 } from './storage.ts'
 export type { Previous, Stats, Totals } from './storage.ts'
 
@@ -30,17 +33,27 @@ export function formatMove(record: MoveRecord) {
     + (captured ? ' 吃' + sideName(captured) : '') + (claimed != null ? ' 奪印' : '')
 }
 
+// In a single-seal game the previous squares are exactly the recorded claims.
+// An ongoing game's last square is public too. No seed or future draw is sent.
+function sealTrail(game: Game) {
+  const trail: number[] = []
+  for (const move of game.history) if (move.claimed != null) trail.push(move.claimed)
+  return trail.concat(game.seals)
+}
+
 // Reconstruct the active squares from the public log, including after undo
 // or reconnect. A double flip is one opportunity to explain the rule.
 export function firstSealFlip(game: Game, seat: Seat): number[] {
   const last = game.history.at(-1)
   if (game.variant === 'classic' || last?.seat !== seat || last.action.type !== 'flip') return []
-  const seals = PATHS.map(path => path[0])
+  const single = !isLegacy(game)
+  const trail = single ? sealTrail(game) : []
+  const seals = single ? [trail.shift()!] : PATHS.map(path => path[0])
   for (const move of game.history) {
     const a = move.action
     if (move.claimed != null) {
       const index = seals.indexOf(move.claimed)
-      if (index >= 0) seals[index] = nextSeal(index, move.claimed)
+      if (index >= 0) seals[index] = single ? trail.shift()! : nextSeal(index, move.claimed)
     } else if (move.seat === seat && a.type === 'flip') {
       const flipped = seals.filter(at => at === a.at || at === a.second)
       if (flipped.length) return move === last ? flipped : []
@@ -66,14 +79,85 @@ export function useSaved<T>(key: string, initial: T) {
 // Replay using the public log only. Fill in the unknown multiset to preserve
 // legal end states, then append actual draws in reverse chronological order.
 export function replay(game: Game, ply: number): Match {
-  const match = createMatch(game.history[0]?.seat ?? game.turn, () => 0, game.variant)
+  const match = createMatch(game.history[0]?.seat ?? game.turn, () => 0, game.variant, isLegacy(game) ? 'dual3' : 'single5')
+  if (!game.ruleset) delete match.game.ruleset
+  if (game.ruleset === 'single5') {
+    const [initial, ...rest] = sealTrail(game)
+    match.game.seals = [initial]
+    if (rest.length) match.pendingSeals = rest
+  }
   const draws = game.history.flatMap(m => m.action.type !== 'flip' ? [] : m.secondPiece ? [m.piece, m.secondPiece] : [m.piece])
   for (const piece of draws) {
     const i = match.deck.findIndex(p => p.rank === piece.rank && p.side === piece.side)
     match.deck.splice(i, 1)
   }
   match.deck.push(...draws.reverse())
-  return game.history.slice(0, ply).reduce((prev, record) => applyAction(prev, record.action), match)
+  const frame = game.history.slice(0, ply).reduce((prev, record) => applyAction(prev, record.action), match)
+  // Resignation and other external results do not add a move.
+  if (ply >= game.history.length) frame.game.result = game.result
+  return frame
+}
+
+export function undoTo(match: Match, ply: number): Match {
+  const prev = replay(match.game, ply)
+  const revealed = match.game.history.slice(ply).flatMap(m =>
+    m.action.type === 'flip' ? m.secondPiece ? [m.piece, m.secondPiece] : [m.piece] : [])
+  prev.deck = [...match.deck, ...revealed.reverse()]
+  if (match.pendingSeals?.length) prev.pendingSeals = [...(prev.pendingSeals ?? []), ...match.pendingSeals]
+  return prev
+}
+
+type Reply = (action?: Action, resign?: boolean, offerDraw?: boolean) => void
+
+export function computerReply(match: Match, action?: Action, resign = false): Match {
+  const { game } = match
+  if (game.result || game.turn !== 1) return match
+  if (resign) return { ...match, game: { ...game, result: { reason: 'resign', winner: 0 } } }
+  return applyAction(match, action ?? legalActions(game)[0])
+}
+
+const DRAW_INTERVAL = 12
+
+export function drawCooldown(local: Local) {
+  if (local.lastDrawPly == null) return 0
+  return Math.max(0, DRAW_INTERVAL - (local.match.game.history.length - local.lastDrawPly))
+}
+
+// A move, undo or resignation ends any pending offer. Keep a single shared
+// cooldown even after undo, without anchoring it to a now-future move.
+export function advanceLocal(local: Local, match: Match, offerDraw = false): Local {
+  const { game } = match
+  const ply = game.history.length
+  const next = { ...local, match, drawOffer: false }
+  if (next.lastDrawPly != null && next.lastDrawPly > ply) next.lastDrawPly = ply
+  if (offerDraw && !local.opening && local.match.game.turn === 1 && game.turn === 0 && !game.result &&
+      ply === local.match.game.history.length + 1 && !drawCooldown(next) && acceptsDraw(game)) {
+    next.drawOffer = true
+    next.lastDrawPly = ply
+  }
+  return next
+}
+
+type DrawChoice = 'offer' | 'accept' | 'decline'
+
+export function decideDraw(local: Local, choice: DrawChoice): Local {
+  const { match, opening, drawOffer } = local
+  const { game } = match
+  if (opening || game.result || game.turn !== 0) return local
+  if (choice === 'offer' ? drawOffer || drawCooldown(local) : !drawOffer) return local
+  const accepted = choice === 'accept' || (choice === 'offer' && acceptsDraw(game))
+  const next = { ...local, drawOffer: false, lastDrawPly: game.history.length }
+  if (accepted) next.match = { ...match, game: { ...game, result: { reason: 'agreement', winner: null } } }
+  return next
+}
+
+export function rollLocal(current: Local, now: number): Local {
+  if (!current.opening || !current.dice) return current
+  const dice = rollAgainstComputer(current.dice, now)
+  if (dice === current.dice) return current
+  if (!beforeFirstRoll(current)) return { ...current, dice }
+  const { opponentId, avatarId } = readAppearance()
+  return { ...current, dice, opponentId, avatarId }
 }
 
 // Reuse the compiled engine between turns. A search is synchronous inside
@@ -81,7 +165,7 @@ export function replay(game: Game, ply: number): Match {
 export function createComputerSearch() {
   let worker: Worker | undefined
   let id = 0
-  let pending: ((action?: Action) => void) | undefined
+  let pending: Reply | undefined
   function stop() {
     pending = undefined
     worker?.terminate()
@@ -101,12 +185,12 @@ export function createComputerSearch() {
         if (engine !== worker || data.id !== id) return
         const reply = pending
         pending = undefined
-        reply?.(data.action)
+        reply?.(data.action, data.resign, data.offerDraw)
       }
       engine.onerror = engine.onmessageerror = () => { if (engine === worker) fail() }
     } catch { stop() }
   }
-  function search(game: Game, level: Difficulty, reply: (action?: Action) => void) {
+  function search(game: Game, level: Difficulty, reply: Reply) {
     if (pending) stop()
     prepare()
     const request = ++id
@@ -120,11 +204,12 @@ export function createComputerSearch() {
   return { prepare, search, stop }
 }
 
-type SoloView = {
+function savedDetails({ previous, stats, dualStats, classicStats }: Progress) {
+  return { previous, stats, dualStats, classicStats }
+}
+
+type SoloView = ReturnType<typeof savedDetails> & {
   local: Local
-  previous: Previous | null
-  stats: Stats
-  classicStats: Stats
   ready: boolean
   busy: boolean
   practice: boolean
@@ -132,9 +217,9 @@ type SoloView = {
   warning: string
 }
 
-export function useComputer(enabled: boolean) {
+export function useComputer(enabled: boolean, motion = true) {
   const [view, setView] = useState<SoloView>(() => ({
-    local: freshGame(), previous: null, stats: blankStats(), classicStats: blankStats(),
+    local: freshGame(), previous: null, stats: blankStats(), dualStats: blankStats(), classicStats: blankStats(),
     ready: false, busy: false, practice: false, conflict: false, warning: '',
   }))
   // This ref also guards two commands dispatched before React can paint.
@@ -170,7 +255,7 @@ export function useComputer(enabled: boolean) {
         return
       }
       serial.current = data.serial
-      const metadata = { stats: data.stats, classicStats: data.classicStats, previous: data.previous }
+      const metadata = savedDetails(data)
       if (page.practice || page.conflict || sameVersion(data.current, page.local)) {
         update(metadata)
       } else {
@@ -212,7 +297,7 @@ export function useComputer(enabled: boolean) {
       serial.current = data.serial
       update({
         local: session ?? data.current, practice: !!session, ready: true,
-        previous: data.previous, stats: data.stats, classicStats: data.classicStats,
+        ...savedDetails(data),
       })
     }).catch(() => {
       if (cancelled) return
@@ -238,7 +323,7 @@ export function useComputer(enabled: boolean) {
       serial.current = data.serial
       branch.current = null
       update({
-        local: data.current, previous: data.previous, stats: data.stats, classicStats: data.classicStats,
+        local: data.current, ...savedDetails(data),
         busy: false, practice: false, conflict: false,
         warning: latest.current.practice ? savePractice(null) : '',
       })
@@ -253,8 +338,8 @@ export function useComputer(enabled: boolean) {
     practiceFrom(branch.current ?? current.local)
   }, [practiceFrom])
 
-  const recordOnline = useCallback((id: string, key: keyof Totals, variant: Variant) => {
-    void progress({ type: 'online', id, key, variant }).then(({ changed }) => {
+  const recordOnline = useCallback((id: string, key: keyof Totals, variant: Variant, dual = false) => {
+    void progress({ type: 'online', id, key, variant, dual }).then(({ changed }) => {
       if (changed) notifyTabs()
       return refresh()
     }).catch(() => update({ warning: '無法儲存線上戰績，請確認瀏覽器允許儲存資料。' }))
@@ -278,10 +363,13 @@ export function useComputer(enabled: boolean) {
       serial.current = data.serial
       if (conflict) {
         // Offer the attempted position as a private branch only if chosen.
-        branch.current = next
-        update({ busy: false, conflict: true, previous: data.previous, stats: data.stats, classicStats: data.classicStats })
+        const result = next.match.game.result
+        const staleResponse = next.drawOffer || result?.reason === 'agreement' ||
+          (result?.reason === 'resign' && result.winner === 0)
+        branch.current = staleResponse ? null : next
+        update({ busy: false, conflict: true, ...savedDetails(data) })
       } else {
-        update({ local: data.current, busy: false, warning: '', previous: data.previous, stats: data.stats, classicStats: data.classicStats })
+        update({ local: data.current, busy: false, warning: '', ...savedDetails(data) })
         notifyTabs()
       }
     } catch {
@@ -295,41 +383,48 @@ export function useComputer(enabled: boolean) {
   const playing = enabled && ready && !busy && !conflict
   const roll = () => {
     if (!playing || !opening || !dice) return
-    void commit(local, current => {
-      const next = rollAgainstComputer(dice, Date.now())
-      return next === dice ? current : { ...current, dice: next }
-    })
+    void commit(local, current => rollLocal(current, Date.now()))
   }
   useEffect(() => {
     if (!playing || !opening || !dice) return
     const first = diceLeader(dice)
     if (first == null) return
     const timer = window.setTimeout(() => {
-      if (active.current) void commit(local, current => ({ ...current, opening: false, match: createMatch(first, undefined, current.match.game.variant) }))
+      if (active.current) void commit(local, current => {
+        // Keep the initial seal and the ruleset across a tie or reload.
+        const start = { ...current.match.game, turn: first }
+        start.repetitions = { [positionKey(start)]: 1 }
+        return { ...current, opening: false, match: { ...current.match, game: start } }
+      })
     }, Math.max(0, endOfRoll(dice) - Date.now()))
     return () => window.clearTimeout(timer)
   }, [local, playing, opening, dice, commit])
 
   const play = (action: Action) => {
     if (!playing || opening || game.turn !== 0 || game.result) return
-    void commit(local, current => ({ ...current, match: applyAction(current.match, action) }))
+    void commit(local, current => advanceLocal(current, applyAction(current.match, action)))
   }
   const undo = () => {
     const ply = game.history.findLastIndex(move => move.seat === 0)
     if (ply < 0 || game.result) return
-    void commit(local, current => {
-      const prev = replay(game, ply)
-      const revealed = game.history.slice(ply).flatMap(m =>
-        m.action.type === 'flip' ? m.secondPiece ? [m.piece, m.secondPiece] : [m.piece] : [])
-      prev.deck = [...match.deck, ...revealed.reverse()]
-      return { ...current, match: prev }
-    })
+    void commit(local, current => advanceLocal(current, undoTo(match, ply)))
   }
   const resign = () => {
     if (opening || game.result) return
-    void commit(local, current => ({
-      ...current, match: { ...match, game: { ...game, result: { reason: 'resign', winner: 1 } } },
+    void commit(local, current => advanceLocal(current, {
+      ...match, game: { ...game, result: { reason: 'resign', winner: 1 } },
     }))
+  }
+  const draw = (choice: DrawChoice) => {
+    // The modal intentionally pauses the board. commit still checks the
+    // currently loaded revision and takes the decision before any async write.
+    let accepted = false
+    void commit(local, current => {
+      const next = decideDraw(current, choice)
+      accepted = next !== current && next.match.game.result?.reason === 'agreement'
+      return next
+    })
+    return accepted
   }
   const setLevel = (difficulty: Difficulty) => {
     if (difficulty === (view.practice ? level : nextLevel)) return
@@ -349,24 +444,35 @@ export function useComputer(enabled: boolean) {
   }, [engine, canPrepare])
   useEffect(() => {
     if (opening || !playing || game.turn !== 1 || game.result) return
-    const earliest = performance.now() + 1050
+    // Search during the player's animation instead of imposing a fixed think time.
+    const earliest = performance.now() + travelTime(game.history.at(-1), motion)
     let timer = window.setTimeout(() => {
       engine.stop()
       receive()
     }, 7000)
-    function receive(action = legalActions(game)[0]) {
+    function receive(action?: Action, resign?: boolean, offerDraw?: boolean) {
       window.clearTimeout(timer)
-      timer = window.setTimeout(() => {
-        if (active.current) void commit(local, current => ({ ...current, match: applyAction(current.match, action) }))
-      }, Math.max(0, earliest - performance.now()))
+      // commit also checks the captured local object and its persisted revision.
+      const respond = () => {
+        if (active.current) void commit(local, current =>
+          advanceLocal(current, computerReply(current.match, action, resign), offerDraw))
+      }
+      const delay = earliest - performance.now()
+      if (delay > 0) timer = window.setTimeout(respond, delay)
+      else respond()
     }
     const cancel = engine.search(game, level, receive)
     return () => { cancel(); window.clearTimeout(timer) }
-  }, [local, game, playing, level, opening, commit, engine])
+  }, [local, game, playing, level, opening, commit, engine, motion])
 
   return {
     game, id: local.id, dice, opening, level, nextLevel, legacy: local.legacy,
+    opponentId: local.opponentId, avatarId: local.avatarId,
+    drawOffer: !!local.drawOffer && !opening && game.turn === 0 && !game.result,
+    drawCooldown: drawCooldown(local),
+    offerDraw: () => draw('offer'), acceptDraw: () => draw('accept'), declineDraw: () => draw('decline'),
     ready, busy, conflict, practice: view.practice, previous: view.previous, warning: view.warning,
-    stats: view.stats, classicStats: view.classicStats, roll, play, undo, resign, restart, setLevel, keepPractice, loadLatest, recordOnline,
+    stats: view.stats, dualStats: view.dualStats, classicStats: view.classicStats,
+    roll, play, undo, resign, restart, setLevel, keepPractice, loadLatest, recordOnline,
   }
 }

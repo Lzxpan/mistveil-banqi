@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { PROTOCOL, type ChatMessage, type ClientMessage, type RoomState, type ServerMessage } from './protocol.ts'
+import { readAppearance } from './appearance.ts'
+import { PROTOCOL, isAvatarId, type AvatarId, type ChatMessage, type ClientMessage, type RoomState, type ServerMessage } from './protocol.ts'
 
 type Entry = Extract<ClientMessage, { type: 'create' | 'match' | 'join' | 'resume' }>
 type Resume = Extract<Entry, { type: 'resume' }>
@@ -8,6 +9,11 @@ type Commands = { send: (message: ClientMessage) => void; leave: () => void }
 const SESSION_KEY = 'mist-banqi.room.v1'
 const remote = import.meta.env.VITE_GAME_ORIGIN
 const idle = { liveChat: null as ChatMessage | null, room: null as RoomState | null, connecting: false, reconnecting: false, clockOffset: 0 }
+
+function selectedAvatar(): AvatarId {
+  const { avatarId } = readAppearance()
+  return isAvatarId(avatarId) ? avatarId : 'player'
+}
 
 function readSession(): Resume | null {
   try {
@@ -46,6 +52,19 @@ export function useRoom(notify: (text: string) => void) {
     let pending: { round: number, ply: number } | undefined
     let ready = false
     let active = true
+    let sentAvatar: AvatarId | undefined
+
+    function syncAvatar() {
+      if (!ready || socket?.readyState !== WebSocket.OPEN) return
+      const avatarId = selectedAvatar()
+      if (sentAvatar === avatarId) return
+      socket.send(JSON.stringify({ type: 'avatar', avatarId } satisfies ClientMessage))
+      sentAvatar = avatarId
+    }
+
+    function appearanceChanged(event: StorageEvent) {
+      if (event.key === 'mist-appearance-v1') syncAvatar()
+    }
 
     // Disarm callbacks first. A late close from the previous socket must not
     // overwrite a newer seat or start another reconnect loop.
@@ -116,7 +135,9 @@ export function useRoom(notify: (text: string) => void) {
       }, 8000)
       ws.onopen = () => {
         opened = true
-        if (socket === ws) ws.send(JSON.stringify({ ...entry, version: PROTOCOL }))
+        if (socket !== ws) return
+        sentAvatar = selectedAvatar()
+        ws.send(JSON.stringify({ ...entry, avatarId: sentAvatar, version: PROTOCOL }))
       }
       ws.onclose = ws.onerror = lost
       ws.onmessage = event => {
@@ -146,7 +167,10 @@ export function useRoom(notify: (text: string) => void) {
         } else if (msg.type === 'state') {
           window.clearTimeout(timer)
           if (pending && (pending.round !== msg.round || pending.ply !== msg.game?.history.length || msg.game.result)) pending = undefined
-          ready = true
+          if (!ready) {
+            ready = true
+            syncAvatar() // The selection can change while the room is opening.
+          }
           retries = 0
           if (session?.token !== msg.token || session.code !== msg.code) {
             session = { type: 'resume', code: msg.code, token: msg.token }
@@ -191,6 +215,8 @@ export function useRoom(notify: (text: string) => void) {
     window.addEventListener('pagehide', hide)
     window.addEventListener('pageshow', resume)
     window.addEventListener('online', resume)
+    window.addEventListener('mist-appearance', syncAvatar)
+    window.addEventListener('storage', appearanceChanged)
     queueMicrotask(resume)
     return () => {
       active = false
@@ -198,6 +224,8 @@ export function useRoom(notify: (text: string) => void) {
       window.removeEventListener('pagehide', hide)
       window.removeEventListener('pageshow', resume)
       window.removeEventListener('online', resume)
+      window.removeEventListener('mist-appearance', syncAvatar)
+      window.removeEventListener('storage', appearanceChanged)
       disconnect()
     }
   }, [])
