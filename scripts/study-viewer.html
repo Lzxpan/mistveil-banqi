@@ -1,0 +1,132 @@
+<!doctype html>
+<html lang="zh-Hant-TW"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>霧隱暗棋 · 第五印棋譜室</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;color:#f8efda;background:radial-gradient(ellipse at 60% 0,#174844,#071e25 72%) fixed;font:16px/1.6 system-ui,sans-serif}
+main{max-width:1160px;padding:clamp(12px,3vw,40px);margin:auto}
+h1{font:600 clamp(24px,3.7vw,40px) serif;letter-spacing:.11em;margin:.25em 0;color:#f1d8a3}
+nav,header,footer,.row{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+header,footer{justify-content:space-between}
+header{border-bottom:1px solid #d4b57668;margin-bottom:18px;padding-bottom:8px}
+small,footer,.hint{color:#b1d2ce;font-size:14px}
+button,select{border-radius:7px;background:#123d40;color:#f8e5bf;font:inherit;border:1px solid #b4d2b55e;cursor:pointer;padding:7px 12px;min-height:41px}
+select{min-width:0;max-width:100%}#record{flex:1;min-width:min(100%,270px)}
+button:hover,button:focus-visible{border-color:#ffe7b3}
+button:disabled{opacity:.45;cursor:auto}
+button[aria-pressed=true],#next{color:#0c272a;background:#e7c58a}
+section{display:grid;grid-template-columns:1.9fr 1fr;align-items:start;gap:clamp(14px,2.5vw,34px);margin:18px 0}
+aside{background:#061d24b0;border:1px solid #d4b57650;border-radius:12px;padding:16px 20px}
+h2,h3{font:600 21px/1.55 serif;color:#ffdfa9;margin:0 0 .4em}h3{font-size:17px}
+p{margin:.35em 0 .8em}#turn,#draw,#score{color:#95edd9}#score{font-size:20px}
+#board{position:relative;margin:24px 0 16px 18px;display:grid;grid-template-columns:repeat(8,1fr);border:3px solid #d7ad71;border-radius:5px;box-shadow:0 9px 24px #0004;container-type:inline-size}
+.cell{aspect-ratio:1;display:grid;place-items:center;position:relative;font:700 6.1cqw serif;background:linear-gradient(135deg,#f3d09a,#bb8145);border:1px solid #7f4a20aa;color:#1b272b}
+.cell i{display:grid;place-items:center;width:83%;aspect-ratio:1;border-radius:50%;font-style:normal;background:radial-gradient(circle at 32% 18%,#fff,#c1efdb 52%,#69b79c);box-shadow:inset 0 0 0 2px #46716480,0 3px 0 #347563,0 4px 5px #2d12079c}
+.cell i.red{color:#aa1722}.cell i.back{color:#f4d690;background:radial-gradient(circle at 35% 7%,#89d9ad,#097561 52%,#054a45);box-shadow:inset 0 0 0 2px #e2c681ba,0 3px 0 #19372b,0 4px 5px #2d12079c}
+.cell[data-col]::before,.cell[data-row]::after{position:absolute;display:block;color:#f3dfbb;font:13px/1 system-ui}
+.cell[data-col]::before{content:attr(data-col);bottom:calc(100% + 7px)}.cell[data-row]::after{content:attr(data-row);right:calc(100% + 9px)}
+.cell.mark{background:#e6b448;box-shadow:inset 0 0 0 3px #fff2ad}
+.cell.seal{background:#077069;box-shadow:inset 0 0 0 3px #61fff1}
+.cell.seal b{font:bold 2.3cqw serif;background:#85ffed;border-radius:3px;position:absolute;right:0;bottom:0;padding:1px 2px}
+input{accent-color:#eac37e;margin:9px 0;width:100%;cursor:pointer}#step{margin-right:auto;font-variant-numeric:tabular-nums}
+footer{margin-top:20px;border-top:1px solid #d4b57650;padding-top:14px}
+@media(max-width:850px){section{grid-template-columns:1fr}aside{padding:12px 15px}.row{gap:6px}button{padding:6px 9px}nav{gap:6px}#step{flex-basis:100%}}
+@media(min-width:740px) and (max-width:980px) and (orientation:landscape){body{font-size:14px}main{padding:10px 16px}section{grid-template-columns:1.72fr 1fr;margin:10px 0;gap:14px}header{margin-bottom:8px;padding:0}aside{padding:10px 12px}h2{font-size:18px}#step{flex-basis:auto}button,select{min-height:34px;padding:4px 8px}#score{font-size:17px}.row{gap:6px}}
+</style>
+</head><body><main>
+<header><h1>霧隱暗棋 · 第五印棋譜室</h1><small>2.0.1 本機研究　／　只讀回看</small></header>
+<nav><select id="section" aria-label="資料來源"><option>局部重建</option><option>介面測試</option><option>瀏覽器代理</option><option>引擎配對</option></select>
+<select id="record" aria-label="對局"></select><button id="switch">切換 A／B</button></nav>
+<section><div><div class="row"><strong id="score"></strong><span id="turn"></span></div><div id="board" role="img"></div>
+<div class="row"><span id="step"></span><button id="first">首步</button><button id="prev">上一手</button><button id="next">下一手</button><button id="end">末步</button></div>
+<input type="range" id="seek" aria-label="回看手數" min="0" value="0">
+<div class="hint">青框為目前印格，金色為剛走過的格子。可用 ← → 逐手回看。</div></div>
+<aside aria-live="polite"><h2 id="title"></h2><p id="move"></p><p id="draw"></p>
+<h3 id="source"></h3><p id="info"></p><p id="review"></p>
+<div id="repeated" class="row"></div><button id="key">跳至關鍵局面</button></aside></section>
+<h3>指定案例</h3>
+<div class="row" id="picks"></div>
+<footer><span>A　現行規則　／　B　決勝印至多重抽一次</span><span>局部重建與代理對戰均不屬於真人實測。</span></footer>
+</main><script>
+const books=/*RECORDS*/[]
+const $=id=>document.getElementById(id)
+const coord=i=>'ABCDEFGH'[i%8]+(1+Math.floor(i/8))
+const side=i=>i?'乙':'甲'
+const names=new Map(books.map(b=>[b.id,b]))
+let book,step
+function go(n){
+ const last=book.frames.length-1
+ step=Math.max(0,Math.min(last,n))
+ const [board,seal,scores,turn,move,mark,rejected,red]=book.frames[step]
+ $('score').textContent='甲 '+(red?(red==='red'?'紅':'黑'):'')+'　'+scores[0]+' 比 '+scores[1]+'　乙 '+(red?(red==='red'?'黑':'紅'):'')
+ $('turn').textContent=step===last?book.result:side(turn)+' 行棋'
+ $('step').textContent='第 '+(book.initialPly+step)+' / '+(book.initialPly+last)+' 手'
+ $('move').textContent=move?side(1-turn)+'　'+move:(book.initialPly?'重建片段起點':'開局')
+ $('draw').textContent=(rejected!=null?'首抽 '+coord(rejected)+'，重抽後':'')+(seal!=null?'印在 '+coord(seal):'本局沒有下一印')
+ for(const b of $('repeated').children)b.setAttribute('aria-pressed',String(+b.dataset.at===step))
+ $('seek').value=step
+ $('first').disabled=$('prev').disabled=step===0
+ $('next').disabled=$('end').disabled=step===last
+ const cells=Array.from(board,(piece,i)=>{
+   const el=document.createElement('span')
+   el.className='cell'+(mark.includes(i)?' mark':'')+(i===seal?' seal':'')
+   if(i<8)el.dataset.col='ABCDEFGH'[i]
+   if(i%8===0)el.dataset.row=1+Math.floor(i/8)
+   if(piece!=='.'){
+     const stone=document.createElement('i')
+     stone.textContent=piece==='?'?'◇':piece
+     stone.className=piece==='?'?'back':'帥仕相俥傌炮兵'.includes(piece)?'red':''
+     el.append(stone)
+   }
+   if(i===seal){const flag=document.createElement('b');flag.textContent='印';el.append(flag)}
+   return el
+ })
+ $('board').replaceChildren(...cells)
+ $('board').ariaLabel=Array.from(board,(p,i)=>coord(i)+(p==='?'?'暗子':p==='.'?'空格':p)+(i===seal?'有印':'')).join('，')
+}
+function load(id,n){
+ book=names.get(id)
+ const s=book.section
+ if($('record').dataset.kind!==s){
+   $('section').value=s
+   $('record').dataset.kind=s
+   $('record').replaceChildren(...books.filter(b=>b.section===s).map(b=>new Option(b.id+'　'+b.title+(b.direct?' · 直接決勝':''),b.id)))
+ }
+ $('record').value=book.id
+ $('title').textContent=book.policy+'　'+book.title
+ $('source').textContent=s==='局部重建'?'合成局面 · 未還原整局':s+' · '+book.id
+ $('info').textContent=book.info
+ const r=book.review
+ $('review').textContent=r?'敗方 '+side(r.seat)+' 回看第 '+r.ply+' 手，實走「'+r.played+'」，可改走「'+r.alternative+'」。'+r.note:''
+ $('seek').max=book.frames.length-1
+ for(const btn of $('picks').children)btn.setAttribute('aria-pressed',String(btn.dataset.id===book.id))
+ $('switch').hidden=!book.policy
+ $('key').hidden=book.jumps.length>0
+ $('repeated').replaceChildren(...book.jumps.map(at=>{
+   const btn=document.createElement('button')
+   btn.textContent='第 '+at+' 手';btn.dataset.at=at;btn.onclick=()=>go(at)
+   return btn
+ }))
+ $('switch').textContent='對照 '+(book.policy==='A'?'B':'A')+' 組'
+ go(n??(book.policy?0:book.frames.length-1))
+}
+$('seek').oninput=e=>go(+e.target.value)
+$('section').onchange=e=>load(books.find(b=>b.section===e.target.value).id)
+$('record').onchange=e=>load(e.target.value)
+$('switch').onclick=()=>load(book.id.replace(/([AB])(?=-[01]$|$)/,a=>a==='A'?'B':'A'),step)
+$('key').onclick=()=>go(book.id==='T3'?11:book.review?book.review.ply-1:book.section==='局部重建'?1:book.frames.length-2)
+$('first').onclick=()=>go(0)
+$('end').onclick=()=>go(book.frames.length-1)
+$('prev').onclick=()=>go(step-1)
+$('next').onclick=()=>go(step+1)
+document.onkeydown=e=>{
+ if(!['SELECT','INPUT'].includes(e.target.tagName)&&['ArrowLeft','ArrowRight'].includes(e.key)){e.preventDefault();go(step+(e.key==='ArrowLeft'?-1:1))}
+}
+for(const [id,label,n] of [['R1-A','B3 直接決勝',1],['R2-A','G2 直接決勝',1],['R3-A','F2 有一手',1],['0-4-0-B','重抽延後決勝',81],['0-3-0-B','重抽仍輸',49],['B03-A-0','代理 · 逆轉勝負',65],['T2','三次重複',17],['T3','對手認輸',11],['T4','換印決勝',12]]){
+ const button=document.createElement('button')
+ button.textContent=label; button.dataset.id=id; button.onclick=()=>load(id,n)
+ $('picks').append(button)
+}
+load('B03-A-0',65)
+</script></body></html>

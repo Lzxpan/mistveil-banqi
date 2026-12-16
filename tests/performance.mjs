@@ -12,7 +12,6 @@ import { existsSync } from 'node:fs'
 import { chromium } from 'playwright-core'
 import { applyAction, createMatch } from '../src/game/rules.ts'
 import { freshGame } from '../src/game/storage.ts'
-import { action } from './navigation.mjs'
 
 const port = process.env.TEST_PORT || 3533
 const root = process.env.URL || 'http://127.0.0.1:' + port
@@ -28,8 +27,8 @@ const round = n => Math.round(n * 10) / 10
 const p95 = samples => samples.length ? round([...samples].sort((a,b)=>a-b)[Math.ceil(samples.length * .95)-1]) : null
 const errors = []
 
-// B1 red rook can move to A1 or capture B2 and claim a seal. Undo restores
-// the draw order and the same public position after every real touch sequence.
+// B1 red rook can move to A1 or capture B2 and claim a seal. Each navigation
+// loads this same practice save before the game starts.
 function fixture() {
   let match = createMatch(0,()=>9.5/32)
   assert.deepEqual(match.game.seals,[9])
@@ -79,7 +78,7 @@ function instrument({quality,game,theme}) {
     let previous
     const intervals = []
     // The response is no longer held back a full second. Fixed sampling
-    // windows may include a quick CPU reply but never include the undo menu.
+    // windows may include a quick CPU reply but exclude fixture setup.
     const sample = timestamp=>{
       if (press === undefined && square.dataset.press) press = performance.now() - start
       if (!visible) {
@@ -112,17 +111,21 @@ async function measure(browser,width,height,dpr) {
   page.on('console',m=>{if (m.type()==='error') errors.push(m.text())})
   const game = fixture()
   await page.addInitScript(instrument,{quality,game,theme})
-  await page.goto(root)
-  const build = await page.locator('script[type=module]').first().getAttribute('src')
   const square = at=>page.locator('main .square[data-at="'+at+'"]')
-  await square(1).waitFor()
-  await page.locator('.app[data-pieces="'+theme+'"]').waitFor()
-  await page.evaluate(()=>document.fonts.ready)
-  if (quality === 'high' || quality === 'standard') await page.locator('.jade-layer[data-ready]').waitFor()
-  await page.waitForTimeout(1000)
-  const cell = await square(1).boundingBox()
   const read = ()=>page.evaluate(()=>JSON.parse(sessionStorage.getItem('mist-practice-v2')).match.game)
-  assert.deepEqual(await read(),game.match.game)
+  async function loadFixture() {
+    await page.goto(root)
+    await square(1).waitFor()
+    await page.locator('.app[data-pieces="'+theme+'"]').waitFor()
+    await page.evaluate(()=>document.fonts.ready)
+    if (quality === 'high' || quality === 'standard') await page.locator('.jade-layer[data-ready]').waitFor()
+    await page.waitForTimeout(1000)
+    assert.deepEqual(await read(),game.match.game)
+    assert.equal(await page.getByRole('button',{name:'悔棋'}).count(),0)
+  }
+  await loadFixture()
+  const build = await page.locator('script[type=module]').first().getAttribute('src')
+  const cell = await square(1).boundingBox()
   const drawCount = ()=>page.evaluate(()=>window.meter.draws)
   const before = await drawCount()
   await page.waitForTimeout(500)
@@ -140,12 +143,13 @@ async function measure(browser,width,height,dpr) {
     document.dispatchEvent(new Event('visibilitychange'))
   })
   assert.deepEqual(await read(),game.match.game)
-  let count = 0
+  const events = []
   const ply = game.match.game.history.length
   async function tap(at,kind,ms) {
     await page.evaluate(sample=>{window.meter.next=sample},{kind,ms})
     await square(at).tap()
-    await page.waitForFunction(n=>window.meter.events.length===n,++count)
+    await page.waitForFunction(()=>window.meter.events.length>0)
+    events.push(await page.evaluate(()=>window.meter.events.shift()))
   }
   const actions = [
     ['flip',380,{type:'flip',at:21}],
@@ -158,9 +162,11 @@ async function measure(browser,width,height,dpr) {
     ['diagonal',410,{type:'move',from:1,to:8,skill:'diagonal'}],
   )
   const taps = actions.length*2-1
-  // The first cycle warms up audio, rendering and worker creation.
+  // Discard the first cycle to warm browser caches. Each sample starts
+  // after the practice fixture is loaded, with a fresh game worker.
   for (let i=0; i<=reps; i++) {
     for (const [kind,ms,expected] of actions) {
+      if (i || kind !== 'flip') await loadFixture()
       const skill = expected.skill ?? (expected.second != null ? 'double' : null)
       if (skill) await page.locator('main .spell.'+skill).tap()
       if (kind !== 'flip') await tap(expected.from ?? expected.at,'select',200)
@@ -169,19 +175,16 @@ async function measure(browser,width,height,dpr) {
       assert.equal(record.seat,0)
       assert.deepEqual(record.action,expected)
       if (kind==='capture') assert.ok(record.captured && record.claimed===9)
-      await action(page,'悔棋')
-      await page.waitForFunction(n=>JSON.parse(sessionStorage.getItem('mist-practice-v2')).match.game.history.length===n,ply)
-      assert.deepEqual(await read(),game.match.game)
-      await page.waitForTimeout(200)
     }
+    if (!i) events.length = 0
   }
-  const {events,actual,renderer} = await page.evaluate(taps=>{
+  const {actual,renderer} = await page.evaluate(()=>{
     const canvas = document.querySelector('.jade-layer[data-ready]')
     const gl = canvas?.getContext('webgl2')
     const info = gl?.getExtension('WEBGL_debug_renderer_info')
-    return {events:window.meter.events.slice(taps),actual:canvas?.dataset.quality??'prerendered',
+    return {actual:canvas?.dataset.quality??'prerendered',
       renderer:info ? gl.getParameter(info.UNMASKED_RENDERER_WEBGL) : null}
-  },taps)
+  })
   await page.close()
   assert.equal(events.length,reps*taps)
   assert.ok(events.every(e=>Number.isFinite(e.press)),'每次觸控都應立刻亮框')

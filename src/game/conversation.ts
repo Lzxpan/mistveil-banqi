@@ -82,7 +82,7 @@ export function say(log: Conversation, cue: Cue, rng = Math.random, game?: Game)
   const indices = cast[log.speaker][cue].map((_, i) => i)
   const pool = indices.filter(i => (log.speaker !== 'xuan' || fitsScore(cue, i, game)) && !log.seen.includes(cue + i))
   // User-initiated conversations may exhaust a reply category. Never repeat
-  // an unsolicited remark, even when undoing and trying a different line.
+  // an unsolicited remark, even after resuming a saved game.
   if (!pool.length) {
     if (!(cue in responses)) return
     log.seen = log.seen.filter(key => !key.startsWith(cue))

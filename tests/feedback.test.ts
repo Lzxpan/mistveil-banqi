@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { applyAction, createMatch, type Action, type Match } from '../src/game/rules.ts'
-import { firstSealFlip, replay, undoTo } from '../src/game/table.ts'
+import { firstSealFlip, replay } from '../src/game/table.ts'
 
 const flip = (at: number) => ({ type: 'flip', at } as const)
 
@@ -41,7 +41,7 @@ test('舊奪印存檔仍有翻印提示，經典局不顯示', () => {
   assert.deepEqual(firstSealFlip(classic.game, 0), [])
 })
 
-test('五印決勝逐手重播不重抽，連續兩次悔棋和重整後重走保留首印、牌序及每次落點', () => {
+test('五印決勝逐手重播不重抽，舊版存檔重整後保留首印、牌序及每次落點', () => {
   const start = createMatch(0, () => 0)
   const [rook] = start.deck.splice(start.deck.findIndex(p => p.side === 'red' && p.rank === 'rook'), 1)
   const [pawn] = start.deck.splice(start.deck.findIndex(p => p.side === 'black' && p.rank === 'pawn'), 1)
@@ -64,13 +64,11 @@ test('五印決勝逐手重播不重抽，連續兩次悔棋和重整後重走�
   for (const [ply, snapshot] of snapshots.entries()) {
     assert.deepEqual(replay(last.game, ply).game, snapshot.game)
   }
-  const twice = undoTo(undoTo(snapshots[10], 6), 1)
-  assert.deepEqual(twice.game, snapshots[1].game)
-  assert.deepEqual(twice.deck, snapshots[1].deck)
-  assert.equal(twice.pendingSeals?.length, 4)
-  assert.equal('pendingSeals' in twice.game, false)
-  let resumed: Match = JSON.parse(JSON.stringify(twice))
-  for (const action of actions.slice(1)) resumed = applyAction(resumed, action, () => assert.fail('重走不重抽'))
+  // 2.0 saves can still have previously drawn placements in the host's private state.
+  const saved = { ...snapshots[1], pendingSeals: [1, 0, 1, 0] }
+  let resumed: Match = JSON.parse(JSON.stringify(saved))
+  assert.equal('pendingSeals' in resumed.game, false)
+  for (const action of actions.slice(1)) resumed = applyAction(resumed, action, () => assert.fail('不得重抽舊檔的印格'))
   assert.deepEqual(resumed, last)
 })
 

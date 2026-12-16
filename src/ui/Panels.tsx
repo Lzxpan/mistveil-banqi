@@ -1,9 +1,12 @@
+import { resultText, resultTitle } from '../game/review.ts'
+import { TurningPoints } from './Review.tsx'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { Check, ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight, Copy, Link2, LoaderCircle, Swords, Users, Volume2, X } from 'lucide-react'
-import { glyph, isLegacy, PATHS, RANKS, winScore, type Game, type Result, type Seat, type Side, type Skill, type Variant } from '../game/rules.ts'
+import { glyph, isLegacy, PATHS, RANKS, winScore, type Game, type Seat, type Side, type Skill, type Variant } from '../game/rules.ts'
 import { formatMove, opposite, position, replay, skillIds, spells, useSaved, levels } from '../game/table.ts'
 import type { Stats } from '../game/storage.ts'
-import type { DiceState } from '../protocol.ts'
+import { PROTOCOL, type DiceState } from '../protocol.ts'
+import { version } from '../../package.json'
 import { DiceSummary } from './Dice.tsx'
 import { type useRoom } from '../useRoom.ts'
 import type { Frequency } from '../game/conversation.ts'
@@ -14,9 +17,23 @@ import { Board, Jewel } from './Board.tsx'
 import { playVoice, setVoiceVolume, stopVoice, tracks, type Track } from '../audio.ts'
 import { VariantPicker, variants } from './Variants.tsx'
 import { SearchStatus } from './Online.tsx'
-import { canFullscreen, isPhone, isStandalone, usePortrait } from './screen.ts'
+import { canFullscreen, handheld, isStandalone, usePortrait } from './screen.ts'
 
 type Network = ReturnType<typeof useRoom>
+
+function useCopy() {
+  const [copied, setCopied] = useState('')
+  async function share(value: string) {
+    try {
+      await navigator.clipboard.writeText(value)
+      setCopied(value)
+    } catch {
+      setCopied('')
+      window.prompt('請複製下方內容', value)
+    }
+  }
+  return { copied, share }
+}
 
 export function Modal({ title, children, close, wide, notice }: {
   title: string, children: ReactNode, close?: () => void, wide?: boolean, notice: string,
@@ -113,7 +130,7 @@ export function Rules({ variant, online, legacy }: { variant: Variant, online: b
         {!online && <>
           <h3>電腦對戰</h3>
           <p>點「開始擲骰」後，你和電腦各擲兩顆六面骰，總點數較高的一方先手。同點再點「重新擲骰」。行棋不限時間。第一次擲骰即鎖定難度，此後調整將於下一局生效。</p>
-          <p>悔棋會撤回你最近一手和電腦的回應，先手不變。棋局自動存在這個瀏覽器。若其他分頁已更新進度，可載入最新對局或保留本頁練習。練習局可隨時調整難度，不計戰績。</p>
+          <p>落子後即確定，可隨時回看棋譜。棋局自動存在這個瀏覽器。若其他分頁已更新進度，可載入最新對局或保留本頁練習。練習局可隨時調整難度，不計戰績。</p>
           <p>輪到你時可從「更多 → 提和」提議和棋。雙方僵持時電腦也可能主動提和，選「繼續對局」即可婉拒。提和不算一手，每次婉拒後需再走 12 手才能再提。</p>
           <p>電腦確定無法避開敗局時會主動認輸，算你獲勝。若還有和棋的機會，就會繼續下。</p>
           <p>「上一局」保留最近一次結束的正式電腦對戰，包含認輸。中途重開、練習及線上對戰都不會取代它。</p>
@@ -141,12 +158,18 @@ export function Settings({ prefs, update, stats, dualStats, classicStats, varian
 }) {
   const [group, setGroup] = useState(variant)
   const [oldRules, setOldRules] = useState(legacy)
+  const { copied, share } = useCopy()
+  const device = handheld()
+  const rules = variant === 'classic' ? 'classic' : legacy ? 'dual3' : 'single5'
+  const release = '霧隱暗棋 ' + version + ' · ' + variants[variant]
+  const revisions = '規則版 ' + rules + ' · 連線協議 v' + PROTOCOL
+  const details = release + ' · ' + revisions
   const record = group === 'classic' ? classicStats : oldRules ? dualStats : stats
   const opponentName = people[opponentId][0]
   const previewLevel = !online && prefs.dialogue && prefs.voice ? prefs.voiceLevel / 100 : 0
   useEffect(() => setVoiceVolume(previewLevel), [previewLevel])
   useEffect(() => stopVoice, [])
-  const labels = { sound: '對局音效', music: '背景配樂', hints: '標示可走位置', motion: '動態效果', dialogue: opponentName + '對話', voice: opponentName + '語音', autoFullscreen: '手機自動全螢幕' }
+  const labels = { sound: '對局音效', music: '背景配樂', hints: '標示可走位置', motion: '動態效果', dialogue: opponentName + '對話', voice: opponentName + '語音', autoFullscreen: device + '自動全螢幕' }
   const toggle = (key: keyof typeof labels) =>
     <button className="option" role="switch" aria-checked={prefs[key]} onClick={() => update({ ...prefs, [key]: !prefs[key] })}>
       {labels[key]} <span className="switch"/>
@@ -158,6 +181,12 @@ export function Settings({ prefs, update, stats, dualStats, classicStats, varian
       <span>{prefs[key]}%</span>
     </label>
   return <div className="settings">
+    <div className="version-info">
+      <div><b>{release}</b><br/>{revisions}</div>
+      <button aria-label="複製版本資訊" onClick={() => share(details)}>
+        {copied === details ? <><Check/>已複製</> : <><Copy/>複製</>}
+      </button>
+    </div>
     <div>
       {toggle('sound')}
       {volume('sfxLevel', '音效音量')}
@@ -171,7 +200,7 @@ export function Settings({ prefs, update, stats, dualStats, classicStats, varian
       <p className="ensemble">古琴、古箏、琵琶、揚琴、洞簫、笛子、二胡、笙、堂鼓與木魚合奏</p>
       {toggle('hints')}
       {toggle('motion')}
-      {isPhone() && !isStandalone() && (canFullscreen() ?
+      {device && !isStandalone() && (canFullscreen() ?
         toggle('autoFullscreen') :
         <p className="ensemble">瀏覽器不支援全螢幕。使用 iPhone 時，可在 Safari 點「分享」→「加入主畫面」，以網頁 App 開啟。</p>)}
       <label>棋子畫質
@@ -225,19 +254,25 @@ function Captured({ game, side }: { game: Game, side: Side }) {
     <span className={side}>{pieces.map(glyph).join(' ')}</span>
   </div>
 }
-export function HistoryPanel({ game, seat, dice, label }: {
+export function HistoryPanel({ game, seat, dice, label, start }: {
+  start?: number
   game: Game, seat: Seat, dice: DiceState | null, label: string,
 }) {
   const classic = game.variant === 'classic'
   const n = game.history.length
   const finalMove = game.result && ['seals', 'elimination', 'blocked'].includes(game.result.reason)
-  const [ply, set] = useState(n)
-  const board = replay(game, ply).game
+  const [ply, set] = useState(start ?? n)
+  let board: Game
+  try { board = replay(game, ply).game }
+  catch { return <p role="alert">棋譜資料不完整，無法還原這一手。</p> }
   const current = board.history.at(-1)
   return <>
     <div className="replay-title">
       <span>{variants[game.variant ?? 'seals']}{isLegacy(game) && '（舊版三印）'} · {label}</span>
-      {game.result && <b>{resultText(game.result, seat, game)}{!classic && <> · {game.scores[seat]} 比 {game.scores[opposite(seat)]}</>}</b>}
+      {game.result && <>
+        <b>{resultTitle(game.result, seat)} · {resultText(game.result, seat, game)}</b>
+        {!classic && <span className="final-score">終局印分　我方 {game.scores[seat]} 比 {game.scores[opposite(seat)]} 對手</span>}
+      </>}
     </div>
     {dice ? <DiceSummary dice={dice} seat={seat}/> :
       <p className="center">{(game.history[0]?.seat ?? game.turn) === seat ? '我方先手' : '對手先手'}</p>}
@@ -251,6 +286,7 @@ export function HistoryPanel({ game, seat, dice, label }: {
     </div>
     <input type="range" aria-label="棋譜進度" min={0} max={n} value={ply} onChange={e => set(Number(e.target.value))} disabled={!n}/>
     {game.result && n > 0 && <button className="jump" onClick={() => set(n)}>{finalMove ? '跳到決勝手' : '跳到最後一手'}</button>}
+    {game.result && <TurningPoints game={game} jump={set} current={ply}/>}
     <p className="center">{current ? (current.seat === seat ? '我方' : '對手') + ' · ' + formatMove(current) : '開局 · 尚未翻棋'}</p>
     {!classic && ([seat, opposite(seat)]).map(s => <div key={s} className="replay-skills">
       <b>{s === seat ? '我方' : '對手'}靈印　{board.scores[s]} / {winScore(board)}</b>
@@ -260,28 +296,38 @@ export function HistoryPanel({ game, seat, dice, label }: {
   </>
 }
 
-export function Lobby({ net, invite, initial }: { net: Network, invite: string, initial: Variant }) {
+export function Lobby({ net, invite, initial, resume, playSolo }: {
+  net: Network, invite: string, initial: Variant, resume: boolean, playSolo?: (variant: Variant) => void,
+}) {
   const [variant, setVariant] = useState(initial)
   const [name, setName] = useSaved('nickname', '')
   const [code, setCode] = useState(invite)
-  const [copied, setCopied] = useState('')
+  const { copied, share } = useCopy()
   const { room, connecting, send, reconnecting } = net
-  async function share(value: string) {
-    try {
-      await navigator.clipboard.writeText(value)
-      setCopied(value)
-    } catch { window.prompt('請複製下方內容', value) }
-  }
   const url = location.origin + location.pathname + '?room=' + room?.code
   if (location.protocol === 'file:') return <div className="center">
     <h3>目前使用單機版</h3>
     <p>雙人對戰需要同一台遊戲伺服器。若朋友已經開房，請直接開啟對方提供的邀請連結。</p>
     <a className="primary" href="https://lzxpan.github.io/mistveil-banqi/">前往線上版</a>
   </div>
-  if (connecting || reconnecting || room) return <div className="wait center">
+  const searching = room?.mode === 'match' && room.round === 0 && !connecting && !reconnecting
+  if (connecting || reconnecting || room) return <div className={'wait center' + (searching ? ' searching' : '')}>
     <LoaderCircle className="spinner"/>
     {room && <p className="room-variant">{variants[room.variant]}</p>}
-    {reconnecting || connecting || !room ? <h3>{reconnecting ? '正在重新連線' : '正在連線'}</h3> : <SearchStatus mode={room.mode}/>}
+    {reconnecting || connecting || !room ? <h3>{reconnecting ? '正在重新連線' : '正在連線'}</h3> : <SearchStatus key={room.code} mode={room.mode}/>}
+    {searching && <>
+      <div className="switch-match">
+        <button className="primary" onClick={() => {
+          net.leave()
+          send({ type: 'create', name, variant: room.variant })
+        }}><Users/>改邀好友</button>
+        <button className="secondary" disabled={!playSolo} onClick={() => {
+          net.leave()
+          playSolo?.(room.variant)
+        }}><Swords/>先和電腦下</button>
+      </div>
+      <p className="minor">切換後會停止配對。{resume && '電腦對戰將接續未完的' + variants[initial] + '。'}</p>
+    </>}
     {room?.mode === 'private' && <>
       <p>分享房號或邀請連結，棋友加入後即可擲骰。</p>
       <button className="code" onClick={() => share(room.code)}>{room.code}{copied === room.code ? <Check/> : <Copy/>}</button>
@@ -302,16 +348,4 @@ export function Lobby({ net, invite, initial }: { net: Network, invite: string, 
     </form>
     <p className="center minor">快速配對限相同玩法，加入好友房依房主設定。<br/>首局擲骰定先手，每手 60 秒。</p>
   </div>
-}
-
-export const reasons: Record<Result['reason'], string> = {
-  seals: '集齊五枚靈印', blocked: '無棋可走', elimination: '棋子已全數被吃',
-  repetition: '三次重複局面', quiet: '連續 60 手未吃子或翻棋', resign: '認輸',
-  disconnect: '斷線逾時', agreement: '雙方同意和棋', timeout: '行棋逾時',
-}
-export function resultText(result: Result, seat: Seat, game: Game) {
-  if (result.winner == null) return reasons[result.reason]
-  const active = result.reason === 'seals' ? result.winner : opposite(result.winner)
-  const reason = result.reason === 'seals' && isLegacy(game) ? '集齊三枚靈印' : reasons[result.reason]
-  return (active === seat ? '我方' : '對手') + reason
 }

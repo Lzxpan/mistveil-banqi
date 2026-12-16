@@ -139,7 +139,9 @@ async function checkQueued(page,level) {
 }
 async function checkPractice(page) {
   await page.locator('.player.practicing').waitFor()
+  assert.equal(await button(page,'悔棋').count(),0)
   const menu = await more(page)
+  assert.equal(await button(menu,'悔棋').count(),0)
   await button(menu,'返回正式對局').waitFor()
   await click(menu,'關閉')
 }
@@ -244,7 +246,7 @@ async function formalGame(context) {
   await snapshot(page,'pending-level')
   await square(page,1).click()
   await square(page,2).click()
-  await page.getByRole('dialog',{name:'你贏了'}).waitFor()
+  await page.getByRole('dialog',{name:'勝利'}).waitFor()
   const win = await readSave(page)
   assert.equal(win.previous.id,played.id)
   assert.equal(win.previous.level,'hard')
@@ -333,7 +335,7 @@ async function tabs(context) {
   await snapshot(b,'practice-mobile',phone)
   await action(b,'認輸')
   await click(b,'確認認輸')
-  await b.getByRole('dialog',{name:'惜敗'}).waitFor()
+  await b.getByRole('dialog',{name:'落敗'}).waitFor()
   await click(b,'關閉')
   assert.equal((await practice(b)).match.game.result.reason,'resign')
   await reloadBoard(a)
@@ -394,9 +396,9 @@ async function staleWrites(context) {
     return p
   }))
   const winner = stale === a ? other : a
-  await winner.getByRole('dialog',{name:'你贏了'}).waitFor()
+  await winner.getByRole('dialog',{name:'勝利'}).waitFor()
   await click(stale,'載入最新進度')
-  const result = stale.locator('main .turn').filter({hasText:'你贏了'})
+  const result = stale.locator('main .turn').filter({hasText:'勝利'})
   await result.waitFor()
   const settled = await readSave(stale)
   assert.equal(settled.current.revision,before.current.revision + 1)
@@ -451,7 +453,7 @@ async function migration(context) {
   assert.deepEqual(await readSave(page),imported)
   await action(page,'認輸')
   await click(page,'確認認輸')
-  await page.getByRole('dialog',{name:'惜敗'}).waitFor()
+  await page.getByRole('dialog',{name:'落敗'}).waitFor()
   const after = await readSave(page)
   assert.equal(after.dualStats.legacy.lose,2)
   assert.equal(after.dualStats.easy.lose,0)

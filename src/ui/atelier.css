@@ -88,6 +88,8 @@
 .takes button > svg { color:var(--aqua); margin-left:auto }
 .atelier footer { gap:10px; display:flex; justify-content:space-between; align-items:center; padding-bottom:2.6dvh }
 .atelier footer small { color:#c6dcd9; font-size:clamp(12px,1.4vw,16px); text-align:center }
+.atelier footer small span { display:block; text-wrap:balance }
+#reset-scope { color:#f1dba7 }
 .atelier footer button { min-height:clamp(37px,6dvh,55px); padding-inline:1.1em; flex:none; border-radius:8px }
 .reset-outfit { color:#e1d9c2; border:1px solid #baa98380 }
 .atelier .save-outfit { color:#172926; font-weight:bold; background:linear-gradient(135deg,#ffecb2,#edbe74); min-width:16% }

@@ -180,11 +180,14 @@ export function chooseAction(game: Game, difficulty: Difficulty, rng = Math.rand
 
   // Iterative deepening with alpha-beta pruning. Below the sampled root a player
   // can always elect to reveal a piece instead of making a losing forced move.
-  const deadline = performance.now() + 35
+  // A benchmark can use a fixed node budget independent of machine load.
+  const nodes = limits?.nodes
+  const deadline = nodes == null ? performance.now() + 35 : 0
   const timeout = Symbol()
   let visited = 0
   function search(match: Match, depth: number, alpha: number, beta: number): number {
-    if (++visited % 64 === 0 && performance.now() >= deadline) throw timeout
+    visited++
+    if (nodes == null ? visited % 64 === 0 && performance.now() >= deadline : visited > nodes) throw timeout
     const result = match.game.result
     if (result) {
       if (result.winner === null) return 0

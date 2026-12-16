@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { test, type TestContext } from 'node:test'
 import { applyAction, createMatch, isLegacy, positionKey, winScore, type Match, type Seat } from '../src/game/rules.ts'
 import { blankStats, freshGame, getPractice, savePractice, upgradeProgress, type Local } from '../src/game/storage.ts'
-import { advanceLocal, computerReply, decideDraw, drawCooldown, replay, rollLocal, undoTo } from '../src/game/table.ts'
+import { advanceLocal, computerReply, decideDraw, drawCooldown, replay, rollLocal } from '../src/game/table.ts'
 
 function mockStorage(t: TestContext, name: 'sessionStorage' | 'localStorage') {
   const original = Object.getOwnPropertyDescriptor(globalThis, name)
@@ -171,7 +171,7 @@ test('電腦先走才提和，練習重整可回覆，接受不增手數，拒�
   assert.equal(played.match.game.result, null)
 })
 
-test('共用提和間隔含第十二手，悔棋不重發，電腦落子使局面改變或終局不提示', () => {
+test('共用提和間隔含第十二手，電腦落子使局面改變或終局不提示', () => {
   let ongoing: Local = { ...deadlock(0), lastDrawPly: 0 }
   for (let i = 0; i < 6; i++) {
     assert.equal(decideDraw(ongoing, 'offer'), ongoing)
@@ -185,10 +185,6 @@ test('共用提和間隔含第十二手，悔棋不重發，電腦落子使局�
   const fresh = freshGame('normal', 'classic')
   const once = applyAction(fresh.match, { type: 'flip', at: 0 })
   const twice = applyAction(once, { type: 'flip', at: 1 })
-  const pending = { ...fresh, opening: false, match: twice, lastDrawPly: 2, drawOffer: true }
-  const undone = advanceLocal(pending, undoTo(twice, 0))
-  assert.equal(undone.drawOffer, false)
-  assert.equal(drawCooldown(undone), 12)
   assert.equal(advanceLocal({ ...fresh, opening: false, match: once }, twice, true).drawOffer, false)
   const local = deadlock(1)
   local.match.game.quiet = 59

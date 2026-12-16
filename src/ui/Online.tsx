@@ -16,8 +16,8 @@ export function SearchStatus({ mode }: { mode: RoomState['mode'] }) {
   }, [])
   const elapsed = [Math.floor(seconds / 60), seconds % 60].map(n => String(n).padStart(2, '0')).join(':')
   return <>
-    <h3>{mode === 'match' ? '搜尋對手中' : '等待棋友加入'} <time>{elapsed}</time></h3>
-    {mode === 'match' && <p>{seconds < 90 ? '正在尋找相同玩法的玩家，請保持本頁開啟。' : '還沒有找到對手，搜尋會繼續。也可以取消配對，改開好友房。'}</p>}
+    <h3>{mode === 'match' ? '搜尋對手中' : '等待棋友加入'} <time>已等候 {elapsed}</time></h3>
+    {mode === 'match' && <p>{seconds < 90 ? '正在尋找相同玩法的真人對手。' : '還沒找到對手，將繼續搜尋真人玩家。'}</p>}
   </>
 }
 

@@ -1,7 +1,7 @@
 import { randomBytes, randomInt } from 'node:crypto'
 import { WebSocket, type WebSocketServer } from 'ws'
 import { diceLeader, endOfRoll } from '../src/game/dice.ts'
-import { applyAction, createMatch, type Match, type Result, type Seat, type Variant } from '../src/game/rules.ts'
+import { applyAction, createMatch, type Match, type Result, type SealPolicy, type Seat, type Variant } from '../src/game/rules.ts'
 import {
   DICE_MS, PROTOCOL, RECONNECT_MS, ROOM_ALPHABET, TURN_MS, isAvatarId, type AvatarId,
   type ChatMessage, type ClientMessage, type DiceState, type Preference, type RoomPlayer, type RoomState, type ServerMessage,
@@ -110,7 +110,24 @@ function beginSelection(room: Room, now: number) {
   }
 }
 
-function startIfReady(room: Room, now: number): boolean {
+// Local comparison servers inject these at startup. No client can choose
+// a policy or seed, and rerolling cannot shift the next event's draw.
+interface RoomOptions {
+  policy?: SealPolicy
+  deckRng?: () => number
+  sealRng?: (event: number, draw: 1 | 2) => number
+}
+
+function sealDraw({ sealRng }: RoomOptions, event: number) {
+  let first = true
+  return sealRng && (() => {
+    const draw = first ? 1 : 2
+    first = false
+    return sealRng(event, draw)
+  })
+}
+
+function startIfReady(room: Room, now: number, options: RoomOptions): boolean {
   const [a, b] = room.players
   if (room.match || a.socket?.readyState !== WebSocket.OPEN || b?.socket?.readyState !== WebSocket.OPEN) return false
   let first: Seat
@@ -122,7 +139,8 @@ function startIfReady(room: Room, now: number): boolean {
     if (!a.preference || !b.preference) return false
     first = a.preference === b.preference ? randomInt(2) as Seat : a.preference === 'first' ? 0 : 1
   }
-  room.match = createMatch(first, () => randomInt(2 ** 32) / 2 ** 32, room.variant)
+  room.match = createMatch(first, options.deckRng ?? (() => randomInt(2 ** 32) / 2 ** 32),
+    room.variant, 'single5', sealDraw(options, 0))
   room.deadline = now + TURN_MS
   room.expires = Infinity
   return true
@@ -156,7 +174,8 @@ function finish(room: Room, result: Result, now: number) {
   for (const p of room.players) if (p) p.reconnectUntil = null
 }
 
-export function attachRooms(wss: WebSocketServer, clock = Date.now, rollDie = () => randomInt(1, 7)) {
+export function attachRooms(wss: WebSocketServer, clock = Date.now, rollDie = () => randomInt(1, 7),
+  options: RoomOptions = {}) {
   const rooms = new Map<string, Room>()
   const connections = new WeakMap<WebSocket, { room: Room; seat: Seat }>()
   const waitingForPong = new WeakSet<WebSocket>()
@@ -182,7 +201,7 @@ export function attachRooms(wss: WebSocketServer, clock = Date.now, rollDie = ()
         dispose(room, '對手未能在期限內重新連線，配對已取消。')
         return false
       }
-      if (room.dice && startIfReady(room, now)) broadcast(room, now)
+      if (room.dice && startIfReady(room, now, options)) broadcast(room, now)
       return true
     }
     if (room.deadline === null) return true
@@ -277,7 +296,7 @@ export function attachRooms(wss: WebSocketServer, clock = Date.now, rollDie = ()
         }
         connections.set(socket, { room, seat })
         if (room.players.every(p => p?.socket && p.rematch)) beginSelection(room, now)
-        startIfReady(room, now)
+        startIfReady(room, now, options)
         return broadcast(room, now, seat)
       }
       if (room.mode !== 'private') return error(socket, '這不是好友房間。')
@@ -343,7 +362,7 @@ export function attachRooms(wss: WebSocketServer, clock = Date.now, rollDie = ()
       if (room.match || player.preference) return error(socket, '本局的先後手選擇已鎖定。')
       if (msg.preference !== 'first' && msg.preference !== 'second') return error(socket, '請選擇先手或後手。')
       player.preference = msg.preference
-      startIfReady(room, now)
+      startIfReady(room, now, options)
       return broadcast(room, now)
     }
     if (!room.match) return error(socket, room.dice ? '請等候擲骰結果。' : '請等候雙方確認先後手。')
@@ -363,7 +382,8 @@ export function attachRooms(wss: WebSocketServer, clock = Date.now, rollDie = ()
           return error(socket, '盤面已更新，請重新選擇。')
         }
         try {
-          room.match = applyAction(room.match, msg.action)
+          const event = game.scores[0] + game.scores[1] + 1
+          room.match = applyAction(room.match, msg.action, sealDraw(options, event), options.policy)
         } catch {
           return error(socket, '這一步不符合規則。')
         }

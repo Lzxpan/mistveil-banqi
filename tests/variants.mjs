@@ -148,9 +148,13 @@ async function classicSolo(page) {
   await myTurn(page)
   await classicBoard(board)
   assert.deepEqual((await readSave(page)).current,played.current)
-  await click(page,'悔棋')
-  const undo = await waitForSave(page,s=>!s.current.match.game.history.length)
-  assert.deepEqual(undo.current.match,opening.match)
+  assert.equal(await button(page,'悔棋').count(),0)
+  assert.equal(await button(await more(page),'悔棋').count(),0)
+  await click(page,'棋譜')
+  await click(page,'回到開局')
+  assert.equal(await modal.locator('.open').count(),0)
+  await click(page,'關閉')
+  assert.deepEqual((await readSave(page)).current,played.current,'回看開局不會修改已下的棋')
 
   await loadPosition(page,nearDraw())
   await snapshot(page,'classic')
@@ -196,7 +200,7 @@ async function classicSolo(page) {
   await normal.filter({hasText:'1 和'}).waitFor()
   await click(page,'關閉')
   assert.deepEqual(await readSave(page),switched)
-  console.log('✔ 經典暗棋電腦回合、重整、悔棋、三次重複和棋、獨立戰績、棋譜及切回奪印')
+  console.log('✔ 經典暗棋電腦回合、重整、三次重複和棋、獨立戰績、唯讀棋譜及切回奪印')
 }
 
 async function checkLossTray(page) {
@@ -263,15 +267,17 @@ async function captureOrder() {
   const expected = '卒車卒士馬卒象砲砲士卒象卒馬車'
   assert.deepEqual(await rival.allTextContents(),[...expected])
   assert.deepEqual(await own.allTextContents(),['仕'])
-  await click(page,'悔棋')
-  await waitForSave(page,s=>s.current.match.game.history.length === 34)
-  await click(page,'悔棋')
-  await waitForSave(page,s=>s.current.match.game.history.length === 32)
-  assert.deepEqual(await own.allTextContents(),[],'悔棋恢復損子')
-  await loadPosition(page,state)
+  await action(page,'棋譜')
+  const red = page.locator('dialog .captured .red')
+  assert.equal(await red.innerText(),'仕')
+  for (let i=0; i<4; i++) await click(page,'上一步')
+  assert.equal(await red.innerText(),'','回看損子前的局面應顯示當時的損子')
+  await click(page,'關閉')
+  assert.deepEqual(await own.allTextContents(),['仕'],'回看不改變實際損子')
+  assert.deepEqual((await readSave(page)).current.match,state)
   await square(page,16).tap()
   await square(page,8).tap()
-  await page.getByRole('dialog',{name:'你贏了'}).waitFor()
+  await page.getByRole('dialog',{name:'勝利'}).waitFor()
   await click(page,'查看盤面')
   assert.deepEqual(await rival.allTextContents(),[...expected,'將'])
   assert.deepEqual(await own.allTextContents(),['仕'])
@@ -289,7 +295,7 @@ async function captureOrder() {
   await click(page,'回到開局')
   assert.equal(await black.innerText(),'')
   await page.close()
-  console.log('✔ 雙方按順序逐顆顯示損子、16 顆完整可見、悔棋還原及棋譜同步')
+  console.log('✔ 雙方按順序逐顆顯示損子、16 顆完整可見、棋譜回看不改變損子')
 }
 
 async function previewThreat(page,label,from,to) {
@@ -527,8 +533,8 @@ async function friendRoom() {
   await snapshot(guest,'classic-friend',phone)
   await action(guest,'認輸')
   await click(guest,'確認認輸')
-  await host.getByRole('dialog',{name:'你贏了'}).waitFor()
-  await guest.getByRole('dialog',{name:'惜敗'}).waitFor()
+  await host.getByRole('dialog',{name:'勝利'}).waitFor()
+  await guest.getByRole('dialog',{name:'落敗'}).waitFor()
   for (const [page,key] of [[host,'win'],[guest,'lose']]) {
     const save = await waitForSave(page,s=>s.classicStats.online[key] === 1)
     assert.equal(save.stats.online[key],0)

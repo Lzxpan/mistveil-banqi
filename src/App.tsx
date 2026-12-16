@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 import {
   Palette, BookOpen, House, Check, ChevronDown, Clock3, Flag, Handshake, LogOut, MessageCircle, Music2, Music4,
-  RotateCcw, ScrollText, Settings as Gear, Swords, Undo2, Users, Volume2, VolumeX,
+  RotateCcw, ScrollText, Settings as Gear, Swords, Users, Volume2, VolumeX,
 } from 'lucide-react'
-import { createMatch, isPiece, winScore, isLegacy, skillTargets, targets, type Action, type Seat, type Skill, type Variant } from './game/rules.ts'
+import { createMatch, isPiece, winScore, isLegacy, skillTargets, targets, type Action, type Game, type Seat, type Skill, type Variant } from './game/rules.ts'
 import { firstSealFlip, formatMove, levels, opposite, position, readValue, skillIds, spells, useComputer, useSaved } from './game/table.ts'
 import { winningSealThreats } from './game/threats.ts'
 import { ThreatList, VariantPicker, variants } from './ui/Variants.tsx'
@@ -14,12 +14,14 @@ import { Cover, PhoneTools, RotationHint, tabFlag, flagTab } from './ui/Cover.ts
 import { portraitUrl, SpeakingPortrait, useMaster } from './ui/Master.tsx'
 import { quote } from './game/cast.ts'
 import { useFirstTurn } from './ui/FirstTurn.tsx'
-import { DifficultyPicker, FloatNote, Losses, SealScore, ThreatButton } from './ui/Hud.tsx'
+import { DifficultyPicker, FloatNote, LastMove, Losses, SealScore, ThreatButton } from './ui/Hud.tsx'
 import { usePhoneScreen } from './ui/screen.ts'
-import { Board, Jewel } from './ui/Board.tsx'
+import { resultText, resultTitle } from './game/review.ts'
+import { TurningPoints } from './ui/Review.tsx'
+import { Board } from './ui/Board.tsx'
 import { DiceStage } from './ui/Dice.tsx'
 import { Chat, ChatButton, Opening } from './ui/Online.tsx'
-import { defaults, HistoryPanel, Lobby, Modal, resultText, Rules, Settings, SpellIcon } from './ui/Panels.tsx'
+import { defaults, HistoryPanel, Lobby, Modal, Rules, Settings, SpellIcon } from './ui/Panels.tsx'
 
 import { readAppearance, saveAppearance, PieceTheme, character, avatar, people, sceneUrl, avatarUrl, type Appearance } from './appearance.ts'
 import { Atelier } from './ui/Atelier.tsx'
@@ -56,7 +58,9 @@ export default function App() {
   const invitation = new URLSearchParams(location.search).get('room')?.trim().toUpperCase().slice(0, 6) ?? ''
   const [notice, setNotice] = useState('')
   const noticeTimer = useRef(0)
-  const notify = useCallback((message: string) => {
+  const untilClaim = useRef(false)
+  const notify = useCallback((message: string, sealTip = false) => {
+    untilClaim.current = sealTip
     setNotice(message)
     clearTimeout(noticeTimer.current)
     noticeTimer.current = window.setTimeout(() => setNotice(''), 4000)
@@ -73,7 +77,7 @@ export default function App() {
   }), [savedPrefs])
   useEffect(() => { if (!savedPrefs.voiceConfigured) setPrefs(prefs) }, [savedPrefs.voiceConfigured, prefs, setPrefs])
   const screen = usePhoneScreen(prefs.autoFullscreen, notify)
-  const [inspection, inspect] = useState<number | null>(null)
+  const [inspection, inspect] = useState<{ game: Game, index: number } | null>(null)
   const [explained, explain] = useState<Skill>('double')
   const [panel, setPanel] = useState<Panel | null>(invitation || connecting ? 'lobby' :
     home && document.documentElement.dataset.preview === 'atelier' ? 'atelier' : null)
@@ -160,9 +164,11 @@ export default function App() {
   const previous = useRef({ id, length: history.length })
   const returningToSolo = !inRoom && previous.current.id !== id
   const threat = !classic && !opening && !result && scores[rival] === winScore(game) - 1
-  const showThreats = threat && inspection === -1
-  const inspecting = threat && inspection != null
-  const lines = useMemo(() => inspecting ? winningSealThreats(game, rival) : [], [inspecting, game, rival])
+  const lines = useMemo(() => threat ? winningSealThreats(game, rival) : [], [threat, game, rival])
+  // A restored position may have the same ply but a different seal.
+  const inspecting = threat && inspection?.game === game
+  const showThreats = inspecting && inspection.index === -1
+  const selectedThreat = inspecting ? lines[Math.max(0, inspection.index)] : undefined
   const otherVariant = classic ? 'seals' : 'classic'
   const onlineResult = !online || !result ? null : result.winner == null ? 'draw' : result.winner === seat ? 'win' : 'lose'
   useEffect(() => {
@@ -172,7 +178,13 @@ export default function App() {
   const opponent = room?.players[rival]
   const me = room?.players[seat]
   const last = history.at(-1)
-  const conclusion = !result ? '' : result.winner == null ? '和棋' : result.winner === seat ? '你贏了' : '惜敗'
+  const fixedLast = !classic && !isLegacy(game) && !opening && last
+  const conclusion = result ? resultTitle(result, seat) : ''
+  const [reviewStart, setReviewStart] = useState<number>()
+  function reviewAt(ply?: number) {
+    setReviewStart(ply)
+    setPanel('history')
+  }
   const cancel = () => { select(null); cast(null); setHint(null) }
   const close = () => {
     if (panel === 'lobby') {
@@ -234,10 +246,10 @@ export default function App() {
       playSound(last.claimed != null ? 'seal' : a.type === 'flip' ? (last.secondPiece ? 'double' : 'flip')
         : a.skill ?? (last.captured ? 'capture' : 'move'))
       const flipped = firstSealFlip(game, seat)
-      if (flipped.length) notify(flipped.map(position).join('、') + ' 已翻開，尚未奪印。要從別格走入')
+      if (last.claimed != null && untilClaim.current) setNotice('')
+      if (flipped.length) notify(flipped.map(position).join('、') + ' 已翻開，尚未奪印。要從別格走入', true)
       if (threat && last.seat === rival && last.claimed != null) {
-        const count = winningSealThreats(game, rival).length
-        notify('對手再奪一印即勝，' + (count ? '有 ' + count + ' 種直接奪印的走法' : '目前無法直接奪印'))
+        if (isLegacy(game)) notify('對手再奪一印即勝，' + (lines.length ? '有 ' + lines.length + ' 種直接奪印的走法' : '目前無法直接奪印'))
         timer = window.setTimeout(() => playSound('threat'), 340)
       } else if (online && last.seat === rival && !result) {
         timer = window.setTimeout(() => playSound('turn'), 320)
@@ -338,8 +350,9 @@ export default function App() {
       '已選 ' + position(chosen) + (skill === 'swap' ? '，請選暗子換位' : '，請選斜向落點')
     if (chosen != null) return options.length ? '選擇落點，或再點一次取消' : classic ? '無法直接移動，請重新選子' : '無法直接移動，可施術或重新選子'
     if (hint && myTurn) return spells[hint].title + ' · ' + spells[hint].sub + '，每局限用一次'
-    if (thinking && !screen.phone) return opponentName + '沉思中…' + (last ? ' · ' + formatMove(last) : '')
+    if (thinking && !screen.phone) return opponentName + '沉思中…' + (last && !fixedLast ? ' · ' + formatMove(last) : '')
     if (!last) return myTurn ? '翻開任一枚暗棋，決定陣營' : '等待對手翻棋定色'
+    if (fixedLast) return ''
     if (last.seat !== seat || !myTurn) return (last.seat === seat ? '我方' : '對手') + ' · ' + formatMove(last)
     return '選擇己方明子，或翻開暗棋'
   }
@@ -452,19 +465,13 @@ export default function App() {
   }
   const upperActions = <>
     {opening && !paired && cpu.previous && <button onClick={() => setPanel('previous')}><ScrollText/>上一局棋譜</button>}
-    {!opening && <button onClick={() => setPanel('history')}><ScrollText/>棋譜</button>}
+    {!opening && <button onClick={() => reviewAt()}><ScrollText/>棋譜</button>}
     {throwing ? <button aria-label="離開並回大廳" onClick={returnToLobby}><LogOut/>離房</button>
       : online ? <button onClick={exitRoom}><LogOut/>離房</button>
       : !opening && <button onClick={() => setPanel('restart')}><RotateCcw/>重開</button>}
   </>
-  const quickAction = opening ? null : result ?
-    <button className="again" onClick={() => setPanel('end')}><Swords/>{online && opponent?.rematch ? '再戰邀請' : '對局結果'}</button> :
-    !online && <button disabled={!localReady || !history.some(move => move.seat === 0)} onClick={() => {
-      master.close()
-      cpu.undo()
-      cancel()
-      playSound('select')
-    }}><Undo2/>悔棋</button>
+  const quickAction = !opening && result &&
+    <button className="again" onClick={() => setPanel('end')}><Swords/>{online && opponent?.rematch ? '再戰邀請' : '對局結果'}</button>
   const lowerActions = !opening && !result && <>
     {!online && <button disabled={!myTurn || cpu.drawCooldown > 0} onClick={() => setPanel('propose')}>
       <Handshake/>{!myTurn ? '我方回合可提和' : cpu.drawCooldown > 0 ? cpu.drawCooldown + ' 手後可提和' : '提和'}
@@ -515,7 +522,12 @@ export default function App() {
       </>
       case 'lobby': return choosing && room
         ? <Opening key={room.code + room.round} net={{ ...net, room }} chat={chatButton} exit={leave}/>
-        : <Lobby net={net} invite={invitation} initial={variant}/>
+        : <Lobby net={net} invite={invitation} initial={variant} resume={canContinue}
+            playSolo={localReady ? next => {
+              if (invitation) window.history.replaceState(null, '', location.pathname)
+              if (!canContinue && (cpu.game.result || variant !== next)) cpu.restart(next)
+              enter()
+            } : undefined}/>
       case 'rules': return <Rules legacy={isLegacy(game)} variant={variant} online={paired}/>
       case 'prefs': return <Settings dualStats={cpu.dualStats} legacy={isLegacy(game)} opponentId={onCover ? appearance.opponentId : opponentId}
         prefs={prefs} update={setPrefs} stats={cpu.stats} classicStats={cpu.classicStats} variant={variant} online={!!room || connecting}/>
@@ -528,13 +540,13 @@ export default function App() {
         const archived = panel === 'previous' ? previousGame : null
         return <>
           {previousGame && <div className="tabs">
-            <button aria-pressed={!archived} disabled={opening} onClick={() => setPanel('history')}>本局</button>
+            <button aria-pressed={!archived} disabled={opening} onClick={() => reviewAt()}>本局</button>
             <button aria-pressed={!!archived} onClick={() => setPanel('previous')}>上一局</button>
           </div>}
           {archived
             ? <HistoryPanel key={'prev-' + archived.id} game={archived.game} dice={archived.dice} seat={0}
                 label={'電腦對戰 · ' + (archived.level ? levels[archived.level] : '未分級')}/>
-            : <HistoryPanel key={id} game={game} dice={dice} seat={seat}
+            : <HistoryPanel key={id} start={reviewStart} game={game} dice={dice} seat={seat}
                 label={online ? '線上對戰' : (cpu.practice ? '練習局' : '電腦對戰') + ' · ' + (cpu.legacy ? '未分級' : levels[level])}/>}
         </>
       }
@@ -559,20 +571,26 @@ export default function App() {
           </button>)}
       </>
       case 'end': return result && <div className="center">
-        <p>{resultText(result, seat, game)} · 共 {history.length} 手</p>
+        <div className="end-summary">
+          <p className="end-reason">{resultText(result, seat, game)}</p>
+          <div className="end-count">
+            {classic ? <strong>我方吃子 {history.filter(m => m.captured && m.seat === seat).length} 枚</strong> :
+              <strong>印分　我方 <b>{scores[seat]} 比 {scores[rival]}</b> 對手</strong>}
+            <span>共 {history.length} 手</span>
+          </div>
+          <TurningPoints game={game} jump={reviewAt}/>
+        </div>
         {!online && master.parting &&
           <blockquote className="parting">
             {opponentId !== 'xuan' && <SpeakingPortrait id={opponentId} mood={master.mood}/>}
             <span>{opponentName}「{quote(master.parting)}」</span>
           </blockquote>}
-        {classic ? <h3>經典暗棋 · 我方吃子 {history.filter(m => m.captured && m.seat === seat).length} 枚</h3> :
-          <h3>我方 {scores[seat]}　<Jewel lit/>　{scores[rival]} 對手</h3>}
         {online && <p>{opponent?.left ? '對手已離開房間' : me?.rematch ? '等待對手同意再戰' : opponent?.rematch ? '對手邀你再戰一局' : '再戰將重新選擇先後手'}</p>}
         <button className="primary" onClick={restart} disabled={opponent?.left || me?.rematch}><Swords/>再戰一局</button>
         {online && <div className="buttons">{chatButton}
           {room?.mode === 'match' && <button className="secondary" onClick={matchAgain}>重新配對</button>}
         </div>}
-        <div className="buttons"><button className="secondary" onClick={() => setPanel('history')}>回看棋譜</button>
+        <div className="buttons"><button className="secondary" onClick={() => reviewAt()}>回看棋譜</button>
           <button className="secondary" onClick={online ? exitRoom : close}>{online ? '離開房間' : '查看盤面'}</button></div>
       </div>
       case 'propose': return <>
@@ -589,12 +607,19 @@ export default function App() {
       </>
     }
   }
+  const deadline = room?.deadline
+  const reconnect = opponent?.reconnectUntil
+  // The server resolves ties as a turn timeout. Compare deadlines before rounding.
+  const turnFirst = !!deadline && !!reconnect && deadline <= reconnect
   const network = inRoom && <div className="network">
-        <span>{room!.mode === 'private' ? '房號 ' + room!.code : '快速配對'} · 第 {room!.round} 局</span>
-        {room!.deadline && <Timer until={room!.deadline} offset={clockOffset}/>}
-        {opponent?.reconnectUntil ? <span className="reconnect">對手斷線 <Timer until={opponent.reconnectUntil} offset={clockOffset}/></span> :
-          throwing && <span>擲骰期間不計時</span>}
-      </div>
+    <span className="room-label">{room!.mode === 'private' ? '房號 ' + room!.code : '快速配對'} · 第 {room!.round} 局</span>
+    {deadline && <span className="turn-limit" data-first={turnFirst} role="timer">
+      {game.turn === seat ? '我方行棋' : '對手行棋'} <Timer until={deadline} offset={clockOffset}/>
+    </span>}
+    {reconnect ? <span className="reconnect" data-first={!turnFirst} role="timer">
+      對手重連 <Timer until={reconnect} offset={clockOffset}/>
+    </span> : throwing && <span className="room-label">擲骰期間不計時</span>}
+  </div>
   const prompt = screen.phone && (chosen != null || skill) ? message() : ''
   const caption = notice ? <FloatNote key={notice} text={notice}/>
     : preview ? <FloatNote key={preview.id} text={preview.text}/>
@@ -612,17 +637,18 @@ export default function App() {
         <div className="top row">
           {player(rival)}
           <div className="status" role="status">
-            {!screen.phone && !throwing && <div className="prompt">{message()}</div>}
             {network}
-            {threat && <ThreatButton game={game} expanded={showThreats} toggle={() => {
-              master.hide(); setNotice(''); inspect(showThreats ? null : -1); playSound('preview')
+            {fixedLast && <LastMove move={fixedLast} seat={seat}/>}
+            {!screen.phone && !throwing && <div className="prompt">{message()}</div>}
+            {threat && <ThreatButton game={game} lines={lines} expanded={showThreats} selected={selectedThreat} toggle={() => {
+              master.hide(); setNotice(''); inspect(showThreats ? null : { game, index: -1 }); playSound('preview')
             }}/>}
           </div>
         </div>
-        {showThreats && <ThreatList game={game} lines={lines}
-          choose={line => inspect(lines.indexOf(line))}/>}
+        {showThreats && <ThreatList game={game} lines={lines} selected={selectedThreat}
+          choose={line => inspect({ game, index: lines.indexOf(line) })}/>}
         <Board key={id} game={game} quality={prefs.quality} motion={prefs.motion}
-          threat={inspecting ? lines[inspection] : undefined} onPreview={() => inspect(null)}
+          threat={selectedThreat} onPreview={() => inspect(null)}
           chosen={chosen} options={prefs.hints || skill ? options : undefined} sources={sources}
           overlay={<>{firstTurn}{!panel && !chatVisible && !showThreats && !master.strip && caption}</>}
           onCell={myTurn ? at => { master.hide(); inspect(null); clickCell(at) } : undefined}>
@@ -678,6 +704,6 @@ export default function App() {
       <Chat net={{ ...net, room }} timer={room.deadline && <Timer until={room.deadline} offset={clockOffset}/>}/>
     </Modal>}
     {onCover && !!notice && !panel && !chatVisible && <div className="toast" role="status">{notice}</div>}
-    {screen.portrait && <RotationHint online={!!room?.game && !room.game.result}/>}
+    {screen.portrait && <RotationHint display={screen} online={!!room?.game && !room.game.result}/>}
   </div></PieceTheme.Provider>
 }

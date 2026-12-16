@@ -4,25 +4,31 @@ const upright = matchMedia('(orientation: portrait)')
 const touch = matchMedia('(pointer: coarse)')
 const standalone = matchMedia('(display-mode: standalone)')
 
-// Use the screen's short edge, not the layout viewport height. A short desktop
-// window or the software keyboard on a phone must not change the device class.
-export function isPhone() {
+// Safari on an iPad can report a desktop Mac UA. Use the physical screen
+// for the fallback so a resized desktop window doesn't turn into a tablet.
+export function handheld() {
   const hints = navigator as Navigator & { userAgentData?: { mobile?: boolean } }
-  return !!hints.userAgentData?.mobile || /iPhone|iPod|Android.*Mobile/i.test(navigator.userAgent)
-    || (touch.matches && navigator.maxTouchPoints > 0 && Math.min(screen.width, screen.height) <= 600)
+  const ua = navigator.userAgent
+  if (hints.userAgentData?.mobile || /iPhone|iPod|Android.*Mobile/i.test(ua)) return '手機'
+  if (/iPad|Android|Tablet/i.test(ua) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1)) return '平板'
+  if (!touch.matches || !navigator.maxTouchPoints || /Windows|CrOS|Macintosh/i.test(ua)) return null
+  const edge = Math.min(screen.width, screen.height)
+  return edge <= 600 ? '手機' : edge <= 1152 ? '平板' : null
 }
 
 function listen(change: () => void) {
   upright.addEventListener('change', change)
   touch.addEventListener('change', change)
+  standalone.addEventListener('change', change)
   return () => {
     upright.removeEventListener('change', change)
     touch.removeEventListener('change', change)
+    standalone.removeEventListener('change', change)
   }
 }
 
 export function usePortrait() {
-  return useSyncExternalStore(listen, () => isPhone() && upright.matches)
+  return useSyncExternalStore(listen, () => !!handheld() && upright.matches)
 }
 
 const root = document.documentElement as HTMLElement & { webkitRequestFullscreen?: () => void }
@@ -48,11 +54,14 @@ function exit() {
 }
 
 export function usePhoneScreen(auto: boolean, notify: (message: string) => void) {
-  const phone = useSyncExternalStore(listen, isPhone)
+  const device = useSyncExternalStore(listen, handheld)
+  const phone = !!device
+  const installed = useSyncExternalStore(listen, isStandalone)
   const portrait = usePortrait()
   const [full, setFull] = useState(fullscreen)
   const attempted = useRef(full)
-  const supported = canFullscreen() && !isStandalone()
+  const supported = canFullscreen() && !installed
+  const orientation = screen.orientation as ScreenOrientation & { lock?: (direction: 'landscape') => Promise<void> }
 
   useEffect(() => {
     const sync = () => {
@@ -68,14 +77,13 @@ export function usePhoneScreen(auto: boolean, notify: (message: string) => void)
   }, [])
 
   useEffect(() => {
-    if (!phone || !full) return
-    const orientation = screen.orientation as ScreenOrientation & { lock?: (direction: 'landscape') => Promise<void> }
+    if (!phone || (!full && !(installed && auto))) return
     if (!orientation?.lock) return
     // Fullscreen and orientation permissions are independent. The rotation
     // guide remains available on platforms that disallow a direction lock.
     try { void orientation.lock('landscape').catch(() => {}) } catch { /* Unsupported in this tab. */ }
     return () => { try { orientation.unlock() } catch { /* Already released. */ } }
-  }, [phone, full])
+  }, [phone, full, installed, auto, orientation])
 
   useEffect(() => {
     if (!phone || portrait || !auto || !supported || attempted.current) return
@@ -99,5 +107,5 @@ export function usePhoneScreen(auto: boolean, notify: (message: string) => void)
       else await enter()
     } catch { notify('瀏覽器未允許全螢幕，已保留目前版面') }
   }
-  return { phone, portrait, supported, full, toggle }
+  return { phone, device, portrait, supported, full, toggle, canLock: typeof orientation?.lock === 'function' }
 }

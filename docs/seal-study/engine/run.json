@@ -1,0 +1,35 @@
+{
+  "config": {
+    "series": "single5-reroll-v1",
+    "rootSeed": 20261214,
+    "groups": [
+      [
+        "easy",
+        "normal"
+      ],
+      [
+        "easy",
+        "hard"
+      ],
+      [
+        "normal",
+        "hard"
+      ]
+    ],
+    "pairs": 100,
+    "nodes": {
+      "normal": 500,
+      "hard": 1000
+    }
+  },
+  "engine": {
+    "ai.ts": "a39eec68324db068b1ff21fbcb8f8cc18f44df2f43e1c5c4fbc3cc2a6bcfc0ac",
+    "hard.ts": "d6fc1cea4f6b80dd8616c5495ff0ab91e9696ed46c55f892330327683b5ce344",
+    "search.ts": "a9965b6e2d9806e8cfc23cd0869130003bd02e16e8bc5fa28e30bfac3fbde81a",
+    "rules.ts": "109214de88646f76ffe0d19d9516df8fd46bc1d3e919d8309ad14497350506b0"
+  },
+  "node": "v24.22.3",
+  "workers": 3,
+  "elapsedSeconds": 68,
+  "sha256": "0244f7e8f24828c135cad0139373f6abb3e16cb914b66498dfde311590713997"
+}

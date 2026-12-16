@@ -41,8 +41,8 @@ function sealTrail(game: Game) {
   return trail.concat(game.seals)
 }
 
-// Reconstruct the active squares from the public log, including after undo
-// or reconnect. A double flip is one opportunity to explain the rule.
+// Reconstruct the active squares from the public log, including after a
+// reconnect. A double flip is one opportunity to explain the rule.
 export function firstSealFlip(game: Game, seat: Seat): number[] {
   const last = game.history.at(-1)
   if (game.variant === 'classic' || last?.seat !== seat || last.action.type !== 'flip') return []
@@ -92,19 +92,12 @@ export function replay(game: Game, ply: number): Match {
     match.deck.splice(i, 1)
   }
   match.deck.push(...draws.reverse())
-  const frame = game.history.slice(0, ply).reduce((prev, record) => applyAction(prev, record.action), match)
+  // A missing or inconsistent old placement must never produce a new draw.
+  const missing = (): never => { throw new Error('找不到這一步的換印紀錄') }
+  const frame = game.history.slice(0, ply).reduce((prev, record) => applyAction(prev, record.action, missing), match)
   // Resignation and other external results do not add a move.
   if (ply >= game.history.length) frame.game.result = game.result
   return frame
-}
-
-export function undoTo(match: Match, ply: number): Match {
-  const prev = replay(match.game, ply)
-  const revealed = match.game.history.slice(ply).flatMap(m =>
-    m.action.type === 'flip' ? m.secondPiece ? [m.piece, m.secondPiece] : [m.piece] : [])
-  prev.deck = [...match.deck, ...revealed.reverse()]
-  if (match.pendingSeals?.length) prev.pendingSeals = [...(prev.pendingSeals ?? []), ...match.pendingSeals]
-  return prev
 }
 
 type Reply = (action?: Action, resign?: boolean, offerDraw?: boolean) => void
@@ -123,13 +116,11 @@ export function drawCooldown(local: Local) {
   return Math.max(0, DRAW_INTERVAL - (local.match.game.history.length - local.lastDrawPly))
 }
 
-// A move, undo or resignation ends any pending offer. Keep a single shared
-// cooldown even after undo, without anchoring it to a now-future move.
+// A move or resignation ends any pending offer. Both sides share a cooldown.
 export function advanceLocal(local: Local, match: Match, offerDraw = false): Local {
   const { game } = match
   const ply = game.history.length
   const next = { ...local, match, drawOffer: false }
-  if (next.lastDrawPly != null && next.lastDrawPly > ply) next.lastDrawPly = ply
   if (offerDraw && !local.opening && local.match.game.turn === 1 && game.turn === 0 && !game.result &&
       ply === local.match.game.history.length + 1 && !drawCooldown(next) && acceptsDraw(game)) {
     next.drawOffer = true
@@ -404,11 +395,6 @@ export function useComputer(enabled: boolean, motion = true) {
     if (!playing || opening || game.turn !== 0 || game.result) return
     void commit(local, current => advanceLocal(current, applyAction(current.match, action)))
   }
-  const undo = () => {
-    const ply = game.history.findLastIndex(move => move.seat === 0)
-    if (ply < 0 || game.result) return
-    void commit(local, current => advanceLocal(current, undoTo(match, ply)))
-  }
   const resign = () => {
     if (opening || game.result) return
     void commit(local, current => advanceLocal(current, {
@@ -473,6 +459,6 @@ export function useComputer(enabled: boolean, motion = true) {
     offerDraw: () => draw('offer'), acceptDraw: () => draw('accept'), declineDraw: () => draw('decline'),
     ready, busy, conflict, practice: view.practice, previous: view.previous, warning: view.warning,
     stats: view.stats, dualStats: view.dualStats, classicStats: view.classicStats,
-    roll, play, undo, resign, restart, setLevel, keepPractice, loadLatest, recordOnline,
+    roll, play, resign, restart, setLevel, keepPractice, loadLatest, recordOnline,
   }
 }

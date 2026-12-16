@@ -62,8 +62,9 @@ async function reachable(control) {
 
 async function rotateBack(page,size,online = false) {
   await resize(page,size)
-  const gate = page.getByRole('dialog',{name:'請將手機橫放'})
+  const gate = page.getByRole('dialog',{name:/請將(手機|平板)橫放/})
   await gate.waitFor()
+  assert.match(await gate.innerText(),/解除螢幕旋轉鎖定/)
   if (online) assert.match(await gate.innerText(),/計時/)
   assert.equal(await button(page,'繼續直向遊玩').count(),0)
   await page.touchscreen.tap(size[0]/2,size[1]/2)
@@ -435,16 +436,18 @@ async function nativePhone() {
 }
 
 async function tabletLayout() {
-  // A coarse pointer on a tablet must not trigger phone-only orientation or fullscreen controls.
-  const page = await openPage(tablet,{touch:true})
+  const page = await openPage(tablet.toReversed(),{touch:true})
+  await page.getByRole('dialog',{name:'請將平板橫放'}).waitFor()
+  await rotateBack(page,tablet.toReversed())
   await button(page,'電腦對戰').tap()
+  await button(page,'退出全螢幕').waitFor()
   await chooseLevel(page,true)
   await rollFirst(page,true)
-  for (const size of [tablet,tablet.toReversed()]) {
-    await inspect(page,size,'tablet')
-    await reachable(button(page,'更多'))
-    assert.equal(await button(page,'全螢幕').count(),0)
-  }
+  await inspect(page,tablet,'tablet')
+  await rotateBack(page,tablet.toReversed())
+  await inspect(page,tablet,'tablet-resumed')
+  await reachable(button(page,'更多'))
+  await reachable(button(page,'退出全螢幕'))
   await page.close()
 }
 

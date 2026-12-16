@@ -98,7 +98,7 @@ try {
     console.log('✔',variant,'玩家提和、婉拒、AI 主動提和、重整、繼續走棋、冷卻與和局')
   }
   const p = await visit(fixture('seals',1,24,true))
-  await dlg(p,'你贏了').getByText(/對手認輸/).waitFor()
+  await dlg(p,'勝利').getByText(/對手認輸/).waitFor()
   assert.deepEqual((await read(p)).match.game.result,{reason:'resign',winner:0})
   assert.equal((await read(p)).match.game.history.length,0)
   assert.equal(await dlg(p,'凌霜提和').count(),0)

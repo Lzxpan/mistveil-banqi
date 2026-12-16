@@ -32,7 +32,7 @@ test('玄機子的兩種玩法台詞依據公開局面，不觸及牌堆與棋�
   assert.equal(reaction(game),'quiet')
 })
 
-test('正常頻率 4 至 8 手、20 秒間隔，悔棋和重整不重播舊事件，終局只說一次', () => {
+test('正常頻率 4 至 8 手、20 秒間隔，讀取舊進度和重整不重播舊事件，終局只說一次', () => {
   const log = newConversation('game')
   const { game } = createMatch(0, zero)
   const tick = (now: number) => advance(log, game, false, 'normal', now, zero)

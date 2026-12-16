@@ -12,6 +12,8 @@ export function nextSeal(path: number, at: number): number {
 
 export type Seat = 0 | 1
 export type Variant = 'seals' | 'classic'
+/** Only the authority conducting an experiment can opt in, never a player action. */
+export type SealPolicy = 'A' | 'B'
 export type Side = 'red' | 'black'
 export type Rank = typeof RANKS[number]
 export type Piece = { side: Side, rank: Rank }
@@ -102,7 +104,7 @@ function drawIndex(length: number, rng: () => number) {
 }
 
 export function createMatch(first: Seat = 0, rng: () => number = randomFraction, variant: Variant = 'seals',
-  ruleset: Game['ruleset'] = 'single5'): Match {
+  ruleset: Game['ruleset'] = 'single5', firstSealRng: () => number = rng): Match {
   const deck: Piece[] = []
   for (const side of ['red', 'black'] as const) {
     for (const rank of RANKS) {
@@ -119,7 +121,7 @@ export function createMatch(first: Seat = 0, rng: () => number = randomFraction,
     variant, ...(variant === 'seals' && { ruleset }), board: Array<Cell>(WIDTH * HEIGHT).fill('hidden'),
     turn: first, sides: [null, null], history: [], result: null, quiet: 0,
     used: [[], []], scores: [0, 0],
-    seals: variant === 'classic' ? [] : ruleset === 'dual3' ? PATHS.map(path => path[0]!) : [drawIndex(WIDTH * HEIGHT, rng)],
+    seals: variant === 'classic' ? [] : ruleset === 'dual3' ? PATHS.map(path => path[0]!) : [drawIndex(WIDTH * HEIGHT, firstSealRng)],
   }
   game.repetitions = { [positionKey(game)]: 1 }
   return { game, deck }
@@ -237,6 +239,15 @@ export function legalActions(game: Game, includeSkills = true): Action[] {
   return actions
 }
 
+type Move = Extract<Action, { type: 'move' }>
+
+/** Immediate wins from the current public position if this seat could move now. */
+export function winningSealThreats(game: Game, rival: Seat): Move[] {
+  if (game.variant === 'classic' || game.result || !game.sides[rival] || game.scores[rival] !== winScore(game) - 1) return []
+  return legalActions({ ...game, turn: rival })
+    .filter((action): action is Move => action.type === 'move' && game.seals.includes(action.to))
+}
+
 function outcome(game: Game, deck: Piece[], last: Seat, occurrences: number): Result | null {
   if (game.variant !== 'classic' && game.scores[last] >= winScore(game)) return { winner: last, reason: 'seals' }
   const side = game.sides[game.turn]
@@ -249,7 +260,8 @@ function outcome(game: Game, deck: Piece[], last: Seat, occurrences: number): Re
   return null
 }
 
-export function applyAction(match: Match, action: Action, rng: () => number = randomFraction): Match {
+export function applyAction(match: Match, action: Action, rng: () => number = randomFraction,
+  policy: SealPolicy = 'A'): Match {
   const previous = match.game
   if (previous.result) throw new Error('對局已結束')
   if (!action || typeof action !== 'object' || Array.isArray(action)) throw new Error('無效的操作')
@@ -334,7 +346,18 @@ export function applyAction(match: Match, action: Action, rng: () => number = ra
     const choices = sealCandidates(board, move.claimed)
     const saved = pending?.[0]
     // An alternative line after undo can make a prior destination ineligible.
-    seals.push(saved != null && choices.includes(saved) ? saved : choices[drawIndex(choices.length, rng)]!)
+    if (saved != null && choices.includes(saved)) {
+      // Replay and undo restore the final placement, even if it still permits a win.
+      seals.push(saved)
+    } else {
+      const first = choices[drawIndex(choices.length, rng)]!
+      seals.push(first)
+      // The same public position as the UI, after moving and passing the turn.
+      if (policy === 'B' && choices.length > 1 && winningSealThreats(game, turn).length) {
+        const alternatives = choices.filter(at => at !== first)
+        seals[0] = alternatives[drawIndex(alternatives.length, rng)]!
+      }
+    }
     pending = pending?.slice(1)
   }
   return pending?.length ? { game, deck, pendingSeals: pending } : { game, deck }

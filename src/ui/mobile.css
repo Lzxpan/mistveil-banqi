@@ -164,20 +164,44 @@ main.match {
 }
 .match .who .tier { height:1.84em; font-size:clamp(14px,min(1.75cqw,3.4cqh),26px); max-width:100% }
 .match .queued { font-size:clamp(11px,2cqh,17px); line-height:1.12; color:var(--gold) }
-.match .scores { gap:3px; letter-spacing:0; font-size:clamp(12px,min(1.3cqw,2.2cqh),22px) }
+.match .scores { gap:4px; letter-spacing:0; font-size:clamp(14px,min(1.5cqw,3cqh),24px) }
+.match .scores b { font-family:Georgia,serif; color:var(--aqua); line-height:1 }
+.match .scores small { font-size:.8em; font-weight:400; color:var(--paper) }
 .match .scores span { gap:1px }
 .match .scores .jewel { width:var(--name); height:calc(var(--name)*1.1) }
 .match .material { font-size:clamp(13px,2.5cqh,22px) }
-.match .status { width:100%; max-width:210px; margin-block:auto }
+.match .status {
+  width:100%; max-width:210px; margin-block:auto; display:grid; gap:var(--space); justify-items:center;
+  grid-template-columns:minmax(0,1fr); container-type:inline-size;
+  --info-size:clamp(11px,min(12.6cqw,3.8cqh),20px);
+}
+.match .prompt:empty { display:none }
+.last-move {
+  display:grid; gap:1px; width:100%; white-space:nowrap;
+  font-size:var(--info-size); line-height:1.25;
+  padding:.24em 0; border-block:1px solid #aadbcc4d;
+}
+.last-move > span { color:#cce6e0; font-size:max(11px,.87em); letter-spacing:.04em }
+.last-move > strong,.winning-route { font-variant-numeric:tabular-nums }
+.last-move > em { color:var(--gold); font-style:normal }
 .match .prompt {
-  font-size:clamp(13px,1.32cqw,20px); line-height:1.5; letter-spacing:0;
+  font-size:clamp(13px,1.32vw,20px); line-height:1.5; letter-spacing:0;
   white-space:normal; overflow-wrap:anywhere; text-wrap:pretty; margin:0;
 }
 .match .rival-skills { gap:2px; width:100%; justify-content:center; margin-top:var(--space) }
 .match .rival-skills button { flex:1; flex-direction:column; gap:3px; min-width:0; font-size:clamp(12px,1.22cqw,19px) }
 .match .rival-skills .spell-art { width:clamp(22px,3.25cqw,44px); max-width:100% }
 .match .rival-skills .spent { opacity:.8; position:relative }
-.match .threat { margin-top:var(--space); color:#ffb598; font-size:clamp(14px,1.22cqw,20px); gap:2px; letter-spacing:0 }
+.match .threat { margin-top:var(--space); color:#ffb598; font-size:clamp(14px,1.22vw,20px); gap:2px; letter-spacing:0 }
+.match .winning-route,.four-seals {
+  font-size:var(--info-size); color:#ffcf99; line-height:1.3; white-space:nowrap;
+}
+.match .winning-route {
+  width:100%; padding:.24em 0; border:1px solid #f3b785bf; border-radius:6px;
+  background:linear-gradient(120deg,#76341fb3,#49261ab3); margin-top:0; color:#ffebce;
+}
+.winning-route strong { display:flex; align-items:center; justify-content:center; color:#ffc28a; gap:.1em; font-size:.96em }
+.match .winning-route[aria-expanded=true] { background:#763522 }
 .match .table > .seal-routes {
   grid-area:2/1; width:100%; margin:0; align-items:center; flex-direction:column;
   padding:0 var(--space) var(--space); gap:var(--space); background:var(--wash);
@@ -207,10 +231,17 @@ main.match {
   color:#ffe4a6; background:#082628a1; border:1px solid #82c8b557; border-radius:6px; gap:.3em;
 }
 .rail-tools button:disabled { opacity:.5 }
-.match .network { width:100%; margin:var(--space) 0 0; gap:4px; line-height:1.25 }
-.network .clock { font-size:clamp(16px,2.1cqw,26px); gap:3px }
-.match .network .reconnect { display:block; color:#ffc2ac }
-.network .reconnect .clock svg { display:none }
+.match .network { width:100%; margin:0; gap:2px; line-height:1.25; flex-direction:column }
+.network .room-label { text-wrap:balance }
+.network [role=timer] {
+  display:flex; align-items:center; justify-content:center; width:100%; gap:.32em;
+  font-size:var(--info-size); color:#e0f5ef;
+  border:1px solid transparent; border-radius:4px; white-space:nowrap;
+}
+.network .clock { font-size:1.25em; font-variant-numeric:tabular-nums }
+.network .clock svg { display:none }
+.network [data-first=true] { color:#fff4df; background:#764427cc; border-color:#ffd98f; font-weight:bold }
+.network [data-first=true] .clock { color:#ffe08e }
 .match .chat-control { margin:0; padding:0; letter-spacing:0 }
 .match .chat-control b { top:-5px; right:-1px }
 /* When storage is unavailable, reserve the same space below the difficulty
@@ -230,11 +261,8 @@ main.match .table > :is(.master-talk,.threat-list) {
 }
 @container (height < 700px) or (width < 1070px) {
   .match .rival-skills small,.match .spell small,.match .seal-routes > span,
-  .match .network > span:not(.clock),.network:has(.reconnect) > .clock,
-  .match .threat span { display:none }
-  .match .scores { font-size:0; gap:0 }
+  .match .network > .room-label,.match .threat:not(.winning-route) span { display:none }
   .match .threat b { display:block }
-  .match .network .reconnect { font-size:12px }
   .match .spell-art { max-width:36% }
   .match .rival-skills .spell-art { max-width:90% }
 }
@@ -249,7 +277,7 @@ main.match .table > :is(.master-talk,.threat-list) {
   .match .spell b { font-size:15px }
   .match .spell-art { width:clamp(23px,6.4cqh,32px) }
   .match .threat,.match .network { margin-top:0 }
-  .match .network .clock { font-size:16px }
+  .match .last-move,.match .winning-route { padding-block:2px }
   .rail-tools > button,.phone-tools button { height:var(--rail); font-size:14px }
   .phone-tools:has([aria-pressed]) span { display:none }
 }
@@ -290,7 +318,13 @@ main.match .table > :is(.master-talk,.threat-list) {
   .match .spell-art { width:20px }
   .match .threat { font-size:12px }
   .match .spell b { font-size:13px }
-  .match .network .clock { font-size:14px }
+  .match .last-move,.match .winning-route,.match .network [role=timer] { padding-block:0; font-size:11px }
+  /* Keep both deadlines and the fifth-seal route in view on a 720p/3x screen. */
+  .match .top:has(.network) .player {
+    display:grid; grid-template-columns:auto minmax(0,1fr); justify-items:center;
+  }
+  .match .top:has(.network) .identity { display:contents }
+  .match .top:has(.network) :is(.scores,.rival-skills,.material) { grid-column:1/-1 }
 }
 @container (width < 680px) {
   .match .tier svg { display:none }

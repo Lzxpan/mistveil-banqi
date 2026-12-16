@@ -67,7 +67,7 @@ export function PhoneTools({ more, screen }: {
   </div>
 }
 
-export function RotationHint({ online }: { online: boolean }) {
+export function RotationHint({ online, display }: { online: boolean, display: ReturnType<typeof usePhoneScreen> }) {
   const ref = useRef<HTMLDialogElement>(null)
   useLayoutEffect(() => {
     const dialog = ref.current!
@@ -79,8 +79,11 @@ export function RotationHint({ online }: { online: boolean }) {
     <div className="cover-title"><h1><Wordmark/></h1></div>
     <div className="rotate-symbol" aria-hidden="true"><RotateCw/><Smartphone/></div>
     <section>
-      <h2 id="rotate-heading">請將手機橫放</h2>
-      <p>{online ? '線上對局仍在計時，請橫放繼續。' : '轉為橫向後，遊戲會自動顯示。'}</p>
+      <h2 id="rotate-heading">請將{display.device}橫放</h2>
+      <p>{online ? <strong>線上對局仍在計時，請立即橫放。</strong> : '限橫向遊玩，轉向後會自動顯示棋桌。'}</p>
+      <p>畫面沒轉動？請解除螢幕旋轉鎖定。</p>
+      {display.supported && !display.full && display.canLock &&
+        <button onClick={display.toggle}><Maximize/>嘗試全螢幕轉向</button>}
     </section>
   </dialog>
 }

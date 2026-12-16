@@ -1,0 +1,25 @@
+.end-summary { margin:0 0 12px; text-align:center }
+.end-summary .end-reason { font:600 18px/1.5 var(--serif); color:var(--paper); margin:0 }
+.end-summary .end-count { display:flex; align-items:center; justify-content:center; gap:12px; margin:8px 0 0; font-size:14px; color:#cfdfdc }
+.end-count strong { color:var(--gold); font-size:16px; font-weight:500 }
+.end-count b { color:#fff3d3; font:700 22px/1.4 var(--serif); padding-inline:4px }
+.turning-points {
+  padding:9px 10px; background:#06191f73; box-shadow:inset 0 0 0 1px #d9bd7852;
+  border-radius:8px; margin:10px 0; font-size:14px; line-height:1.45; text-align:center;
+}
+.turning-points strong { font:600 15px/1.4 var(--serif); color:var(--gold); display:block; margin-bottom:6px }
+.turning-points > div { display:grid; grid-template-columns:repeat(3,1fr); gap:5px }
+.turning-points button { background:#244d505c; color:#e5f6f0; border-radius:5px; padding:5px; min-height:39px }
+.turning-points > button { display:grid; width:100%; grid-template-columns:auto 1fr auto; gap:8px; text-align:left }
+.turning-points > button+button { margin-top:4px }
+.turning-points > button span:first-child { color:#b9d9d4; font-size:13px; white-space:nowrap }
+.turning-points button[aria-current=step] { background:#18544e; box-shadow:inset 0 0 0 1px #81ccb6 }
+.turning-points button:hover { color:#f6d998; background:#32605e }
+.turning-points svg { color:var(--aqua) }
+.replay-title .final-score { font-weight:500; color:#d2e6e4 }
+@media (max-height:570px) {
+  .end-summary .end-reason { font-size:16px }
+  .end-summary .end-count { margin-top:2px }
+  .turning-points { margin:6px 0; padding:6px; font-size:13px }
+  .turning-points > button { gap:4px }
+}

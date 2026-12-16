@@ -1,30 +1,64 @@
 import { memo, useLayoutEffect, useRef } from 'react'
 import { Check, ChevronDown } from 'lucide-react'
 import type { Difficulty } from '../game/ai.ts'
-import { levels } from '../game/table.ts'
-import { glyph, isLegacy, winScore, type Game, type MoveRecord, type Seat, type Side } from '../game/rules.ts'
+import { formatMove, levels, position, sideName, spells } from '../game/table.ts'
+import { glyph, isLegacy, isPiece, winScore, type Game, type MoveRecord, type Seat, type Side } from '../game/rules.ts'
+import type { Threat } from './Variants.tsx'
 import { Jewel } from './Board.tsx'
 
 export function SealScore({ game, seat, explain }: { game: Game, seat: Seat, explain: () => void }) {
   const limit = winScore(game)
   const count = game.scores[seat]
   return <button className="scores seal-meter" onClick={explain} aria-label={`靈印 ${count} / ${limit}，查看規則`}>
-    靈印<span>{Array.from({ length: limit }, (_, i) => <Jewel key={i} lit={i < count}/>)}</span>
+    <b>{count}<small>/{limit}</small></b>
+    <span>{Array.from({ length: limit }, (_, i) => <Jewel key={i} lit={i < count}/>)}</span>
   </button>
 }
 
-export function ThreatButton({ game, expanded, toggle }: { game: Game, expanded: boolean, toggle: () => void }) {
-  const legacy = isLegacy(game)
-  const count = legacy ? '兩' : '四'
-  return <button className="threat" aria-label={`對手已有${count}枚靈印，再奪一印即勝`} aria-expanded={expanded}
+export function LastMove({ move, seat }: { move: MoveRecord, seat: Seat }) {
+  const { action, piece, secondPiece, captured, claimed } = move
+  const player = move.seat === seat ? '我方' : '對手'
+  const effects = action.type === 'move' && [
+    action.skill && spells[action.skill].title,
+    captured && '吃' + sideName(captured),
+    claimed != null && '奪印',
+  ].filter(Boolean).join(' ')
+  return <div className="last-move" role="group" aria-label={'上一手，' + player + formatMove(move)}>
+    <span>上一手 · {player}</span>
+    {action.type === 'move' ? <>
+      <strong>{sideName(piece)} {position(action.from)} → {position(action.to)}</strong>
+      {effects && <em>{effects}</em>}
+    </> : <>
+      <strong>{secondPiece ? '雙照' : '翻開'} {position(action.at)} {sideName(piece)}</strong>
+      {action.second != null && secondPiece && <strong>{position(action.second)} {sideName(secondPiece)}</strong>}
+    </>}
+  </div>
+}
+
+export function ThreatButton({ game, lines, expanded, selected, toggle }: {
+  game: Game, lines: Threat[], expanded: boolean, selected?: Threat, toggle: () => void,
+}) {
+  if (!isLegacy(game)) {
+    const line = selected ?? lines[0]
+    const piece = line && game.board[line.from]
+    if (!line || !isPiece(piece)) return <div className="four-seals">對手四印</div>
+    const route = sideName(piece) + ' ' + position(line.from) + ' → ' + position(line.to)
+    return <button className="threat winning-route" aria-label="對手已有四枚靈印，再奪一印即勝"
+      aria-describedby="winning-line" aria-expanded={expanded} aria-controls={expanded ? 'threat-list' : undefined} onClick={toggle}>
+      <span id="winning-line">
+        <strong>第五印{lines.length > 1 && ' 另' + (lines.length - 1) + '路'}<ChevronDown aria-hidden="true"/></strong>
+        {route}
+      </span>
+    </button>
+  }
+  return <button className="threat" aria-label="對手已有兩枚靈印，再奪一印即勝" aria-expanded={expanded}
     aria-controls={expanded ? 'threat-list' : undefined} onClick={toggle}>
-    <span>對手已有{count}印<br/>再奪一印即勝</span>
-    <b aria-hidden="true">{legacy ? '第三印' : '第五印'}</b><ChevronDown aria-hidden="true"/>
+    <span>對手已有兩印<br/>再奪一印即勝</span>
+    <b aria-hidden="true">第三印</b><ChevronDown aria-hidden="true"/>
   </button>
 }
 
-// Only public captures belong in the tray. Rebuilding from history makes undo,
-// reconnect, colour assignment and a resumed game follow exactly the same order.
+// Rebuilding the tray from public captures keeps the order after reconnect or reload.
 export const Losses = memo(function Losses({ history, side, self }: {
   history: MoveRecord[], side: Side | null, self: boolean
 }) {

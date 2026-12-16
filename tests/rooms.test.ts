@@ -3,6 +3,8 @@ import { on, once } from 'node:events'
 import test, { type TestContext } from 'node:test'
 import { WebSocket, WebSocketServer } from 'ws'
 import { attachRooms } from '../server/rooms.ts'
+import { applyAction, createMatch, type Action } from '../src/game/rules.ts'
+import { replay } from '../src/game/table.ts'
 import {
   AVATAR_IDS, DICE_MS, PROTOCOL, RECONNECT_MS, ROOM_ALPHABET, TURN_MS,
   type ClientMessage, type RoomState, type ServerMessage,
@@ -10,11 +12,11 @@ import {
 
 const roll = { type: 'roll', round: 1, attempt: 1 } as const
 
-async function setup(t: TestContext, faces = [6, 4, 1, 5]) {
+async function setup(t: TestContext, faces = [6, 4, 1, 5], options?: Parameters<typeof attachRooms>[3]) {
   const wss = new WebSocketServer({ host: '127.0.0.1', port: 0, maxPayload: 4096 })
   let time = 1_800_000_000_000
   let face = 0
-  attachRooms(wss, () => time, () => faces[face++ % faces.length]!)
+  attachRooms(wss, () => time, () => faces[face++ % faces.length]!, options)
   await once(wss, 'listening')
   t.after(() => {
     for (const socket of wss.clients) socket.terminate()
@@ -301,6 +303,80 @@ test('雙翻與移形奪印同步雙方盤面、分數與棋術消耗，不能�
   b.send({ ...flip, ply: 3, action: { type: 'flip', at: 5, second: 6 } })
   await b.expectError()
 })
+
+for (const policy of ['A', 'B'] as const) {
+  test(policy + ' 五印單機與好友房逐手一致，4 比 1 換印後重連、棋譜與交換先手再戰', limit, async t => {
+    const deckRng = () => 6.5 / 32
+    const drawAt = (event: number, draw: number) => event === 4 || draw === 2 ? .99 : 0
+    const events: number[][] = []
+    const { duel, connect } = await setup(t, undefined, {
+      policy: policy === 'A' ? undefined : policy, deckRng,
+      sealRng(event, draw) {
+        events.push([event, draw])
+        return drawAt(event, draw)
+      },
+    })
+    const { a, b, first, second } = await duel()
+    const players = [a, b]
+    const both = async () => {
+      const [left, right] = await Promise.all(players.map(p => p.state()))
+      assert.deepEqual(left.game, right.game)
+      return left.game
+    }
+    const flip = (at: number): Action => ({ type: 'flip', at })
+    const move = (from: number, to: number): Action => ({ type: 'move', from, to })
+    // The rook wins four on A1/B1. Opponent swaps to G4, spawning A1
+    // (walk) or H4 (second draw, still a win by swap). No third draw.
+    const actions: Action[] = [
+      flip(1), flip(0), move(1, 0), flip(31), move(0, 1), flip(23), move(1, 0), flip(15),
+      move(0, 1), { type: 'move', from: 31, to: 30, skill: 'swap' },
+      policy === 'A' ? move(1, 0) : { type: 'move', from: 1, to: 31, skill: 'swap' },
+    ]
+    for (const starter of [0, 1] as const) {
+      const round = starter + 1
+      let initial = first.game
+      if (starter === 1) {
+        for (const p of players) {
+          p.send({ type: 'rematch' })
+          await both()
+        }
+        for (const [i, p] of players.entries()) {
+          p.send({ type: 'order', round, preference: i === starter ? 'first' : 'second' })
+          initial = await both()
+        }
+      }
+      let local = createMatch(starter, deckRng, 'seals', 'single5', () => drawAt(0, 1))
+      assert.deepEqual(initial, local.game)
+      for (const [ply, action] of actions.entries()) {
+        const { turn, scores } = local.game
+        players[turn].socket.send(JSON.stringify({
+          type: 'play', round, ply, action, policy: policy === 'A' ? 'B' : 'A', nextSeal: 17,
+        }))
+        let draw = 0
+        local = applyAction(local, action, () => drawAt(scores[0] + scores[1] + 1, ++draw), policy)
+        const game = await both()
+        assert.deepEqual(game, local.game)
+        if (ply === 9) {
+          assert.equal(game.turn, starter)
+          assert.equal(game.scores[starter], 4)
+          assert.equal(game.scores[1 - starter], 1)
+          assert.deepEqual(game.seals, [policy === 'A' ? 0 : 31])
+          players[1].socket.close()
+          assert.equal((await a.state()).players[1]?.online, false)
+          players[1] = await connect()
+          players[1].send({ type: 'resume', code: second.code, token: second.token, version: PROTOCOL })
+          assert.deepEqual(await both(), game)
+        }
+      }
+      assert.deepEqual(local.game.result, { winner: starter, reason: 'seals' })
+      assert.deepEqual(replay(local.game, 10).game.seals, [policy === 'A' ? 0 : 31])
+      assert.deepEqual(replay(local.game, 11).game, local.game)
+      assert.deepEqual(events.splice(0), [
+        [0, 1], [1, 1], [2, 1], [3, 1], [4, 1], [5, 1], ...(policy === 'B' ? [[5, 2]] : []),
+      ])
+    }
+  })
+}
 
 test('和棋只能由對手回覆，再戰雙方同意才重置棋局並重新選序', limit, async t => {
   const { duel } = await setup(t)

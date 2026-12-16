@@ -79,7 +79,7 @@ async function checkDuration(page) {
   assert.ok(cue.duration >= 1900 && cue.duration < 2500, cue.label + ' 應顯示兩秒，實際 ' + cue.duration + ' ms')
 }
 
-async function solo(human) {
+async function solo(human, noMove = false) {
   const p = await newPlayer(human)
   await p.evaluate(bytes => {
     const random = crypto.getRandomValues.bind(crypto)
@@ -90,8 +90,17 @@ async function solo(human) {
       }
       return random(array)
     }
-  }, human ? [2,2,2,2,5,5,0,0] : [0,0,5,5])
+  }, noMove ? [5,5,0,0] : human ? [2,2,2,2,5,5,0,0] : [0,0,5,5])
   await click(p,'開始擲骰')
+  if (noMove) {
+    await checkNotice(p,'玩家開局')
+    await reloadBoard(p)
+    await p.locator('main .turn').filter({hasText:'你的回合'}).waitFor()
+    assert.equal(await open(p).count(),0)
+    assert.equal(await p.evaluate(() => window.notices.length),0,'讀取未落子的存檔不能重播')
+    await p.close()
+    return
+  }
   if (human) {
     await button(p,'重新擲骰').waitFor()
     assert.equal(await p.evaluate(() => window.notices.length),0,'同點不應宣布先手')
@@ -104,11 +113,9 @@ async function solo(human) {
   assert.equal(await notice(p).textContent(),label,'第一手後仍應顯示原先手')
   await checkDuration(p)
   if (human) {
-    await action(p,'悔棋')
-    await open(p).first().waitFor({state:'detached'})
-    assert.equal(await p.evaluate(() => window.notices.length),1,'悔棋不能重播')
     await reloadBoard(p)
-    assert.equal(await p.evaluate(() => window.notices.length),0,'讀取未落子的存檔不能重播')
+    await open(p).first().waitFor()
+    assert.equal(await p.evaluate(() => window.notices.length),0,'讀取已落子的存檔不能重播')
   }
   await p.close()
 }
@@ -153,8 +160,9 @@ try {
   const executablePath = process.env.CHROMIUM_PATH || ['/usr/bin/chromium','/usr/bin/google-chrome'].find(existsSync)
   browser = await chromium.launch({executablePath})
   await solo(true)
+  await solo(true,true)
   await solo(false)
-  console.log('✔ 玩家與 PC 開局，同點重擲、浮窗兩秒、即時走棋、悔棋與讀檔')
+  console.log('✔ 玩家與 PC 開局，同點重擲、浮窗兩秒、即時走棋、落子前後讀檔')
   await online()
   assert.deepEqual(errors,[])
   console.log('✔ 本人與對家開局，倒數、即時走棋、連線重整與再戰選序')

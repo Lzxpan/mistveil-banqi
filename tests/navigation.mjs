@@ -18,14 +18,14 @@ export async function action(page,name) {
   await click(await more(page),name)
 }
 
-// A portrait phone can only resume by rotating. Desktop windows of the
+// A portrait phone or tablet can only resume by rotating. Desktop windows of the
 // same dimensions keep their usual controls.
 export async function turnLandscape(page) {
   const {width,height} = page.viewportSize()
   if (width >= height || !await page.evaluate(()=>navigator.maxTouchPoints > 0)) return
-  const gate = page.getByRole('dialog',{name:'請將手機橫放'})
+  const gate = page.getByRole('dialog',{name:/請將(手機|平板)橫放/})
   await gate.waitFor()
-  assert.equal(await gate.locator('button').count(),0,'直向提示不可跳過')
+  assert.ok((await gate.locator('button').allTextContents()).every(t=>t==='嘗試全螢幕轉向'),'直向提示不可跳過')
   await page.setViewportSize({width:height,height:width})
   await gate.waitFor({state:'hidden'})
 }
