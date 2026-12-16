@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 import {
-  BookOpen, House, Check, ChevronDown, CircleHelp, Clock3, Flag, Handshake, LogOut, MessageCircle, Music2, Music4,
+  BookOpen, House, Check, ChevronDown, Clock3, Flag, Handshake, LogOut, MessageCircle, Music2, Music4,
   RotateCcw, ScrollText, Settings as Gear, Swords, Undo2, Users, Volume2, VolumeX,
 } from 'lucide-react'
 import { createMatch, isPiece, WIN_SCORE, skillTargets, targets, type Action, type Seat, type Skill, type Variant } from './game/rules.ts'
@@ -10,9 +10,10 @@ import { ThreatList, VariantPicker, variants } from './ui/Variants.tsx'
 import type { Difficulty } from './game/ai.ts'
 import { playSound, setAudio, unlockAudio } from './audio.ts'
 import { useRoom } from './useRoom.ts'
-import { Cover, PhoneTools, RotationHint, Wordmark, tabFlag, flagTab } from './ui/Cover.tsx'
+import { Cover, PhoneTools, RotationHint, tabFlag, flagTab } from './ui/Cover.tsx'
 import { quote, useMaster } from './ui/Master.tsx'
-import { FloatNote, Losses } from './ui/Hud.tsx'
+import { useFirstTurn } from './ui/FirstTurn.tsx'
+import { DifficultyPicker, FloatNote, Losses } from './ui/Hud.tsx'
 import { usePhoneScreen } from './ui/screen.ts'
 import { Board, Jewel } from './ui/Board.tsx'
 import { DiceStage } from './ui/Dice.tsx'
@@ -114,7 +115,8 @@ export default function App() {
   const canContinue = !cpu.game.result && (!cpu.opening || !!cpu.dice?.rolls[0])
   const locked = !cpu.practice && (!cpu.opening || !!cpu.dice?.rolls[0])
   const selectedLevel = locked ? nextLevel : level
-  const conflict = cpu.conflict && !room && !connecting && panel !== 'lobby'
+  const soloTable = !room && !connecting && panel !== 'lobby'
+  const conflict = cpu.conflict && soloTable
   const localReady = cpu.ready && !cpu.busy && !cpu.conflict
   const seat = inRoom ? room!.seat : 0
   const rival = opposite(seat)
@@ -127,6 +129,11 @@ export default function App() {
   const { board, history, sides, scores, result } = game
   const id = inRoom ? room!.code + '/' + room!.round + '/' + seat : String(cpu.id)
   const talking = !screen.portrait && !paired && !room && !connecting && !onCover && !conflict && cpu.ready
+  const firstTurn = useFirstTurn({
+    id: paired ? room!.code + '/' + room!.round + '/' + room!.seat : cpu.id,
+    online: paired, seat, game, preparing: opening || choosing,
+    active: paired ? !reconnecting : talking, portrait: screen.portrait,
+  })
   const master = useMaster(id, game, opening, talking && (!panel || panel === 'end'), prefs)
   const thinking = !paired && !opening && !result && level === 'hard' && game.turn === 1
   const previous = useRef({ id, length: history.length })
@@ -295,7 +302,7 @@ export default function App() {
   }
   const status = result ? conclusion : reconnecting ? '重新連線中' : opening ? '擲骰定先手' :
     game.turn === seat ? '你的回合' : online ? '對手回合' : '電腦回合'
-  const turn = <div className={'turn' + (game.turn === seat ? ' mine' : '')} role="status"><span/>{status}<span/></div>
+  const turn = <div className={'turn' + (!opening && game.turn === seat ? ' mine' : '')} role="status">{status}</div>
   function talk() {
     inspect(null)
     master.choose()
@@ -321,17 +328,17 @@ export default function App() {
     const turnHere = result ? s === (result.winner ?? seat) : opening || reconnecting ? !self : s === game.turn
     const canTalk = !self && !paired && prefs.dialogue
     return <div className={'player' + (self ? ' self' : '') + (self && !paired && cpu.practice ? ' practicing' : '') + (game.turn === s && !result && !opening ? ' active' : '')}>
-      {screen.phone && turnHere && turn}
+      {turnHere && turn}
       {canTalk ? <button className={'portrait sage' + (thinking ? ' thinking' : '')} aria-label="與玄機子交談"
         title="與玄機子交談" onClick={talk}><i/><MessageCircle aria-hidden="true"/></button>
         : <span className="portrait"><i/></span>}
       <div className="identity">
         <div className="who">
           <strong title={name}>{canTalk ? <button className="sage-name" onClick={talk}>{name}</button> : name}</strong>
-          {!self && !inRoom && <button className={'level tier ' + level} aria-label={'電腦難度 ' + levels[level]} onClick={() => setPanel('difficulty')}>
+          {!self && soloTable && <button className={'level tier ' + level} aria-label={'電腦難度 ' + levels[level]} onClick={() => setPanel('difficulty')}>
             <i aria-hidden="true">{{easy: '◆', normal: '◆◆', hard: '◆◆◆'}[level]}</i>{levels[level]}<ChevronDown/>
           </button>}
-          {!self && screen.phone && !paired && locked && level !== nextLevel && <small className="queued">下局{levels[nextLevel]}</small>}
+          {!self && soloTable && locked && level !== nextLevel && <small className="queued">下局{levels[nextLevel]}</small>}
           {side ? <span className={'camp ' + side}>{side === 'red' ? '紅方' : '黑方'}</span>
             : !opening && game.turn === s && <span className="camp">先手</span>}
         </div>
@@ -339,7 +346,6 @@ export default function App() {
         <button className="scores" onClick={() => setPanel('rules')} aria-label={'靈印 ' + scores[s] + ' / 3，查看規則'}>靈印
           <span>{[0, 1, 2].map(i => <Jewel key={i} lit={i < scores[s]}/>)}</span>
         </button>}
-        {!opening && <Losses history={history} side={side} self={self}/>}
         {!self && !opening && !classic && <div className="rival-skills" role="group" aria-label="對手棋術">
           {skillIds.map(s => {
             const used = game.used[rival].includes(s)
@@ -423,22 +429,21 @@ export default function App() {
       : online ? <button onClick={exitRoom}><LogOut/>離房</button>
       : !opening && <button onClick={() => setPanel('restart')}><RotateCcw/>重開</button>}
   </>
-  const lowerActions = opening ? null : result ?
+  const quickAction = opening ? null : result ?
     <button className="again" onClick={() => setPanel('end')}><Swords/>{online && opponent?.rematch ? '再戰邀請' : '對局結果'}</button> :
-    <>
-      {online ? <button disabled={room!.drawOffer != null} onClick={() => {
-        setPanel(null)
-        send({ type: 'draw' })
-      }}><Handshake/>{room!.drawOffer === seat ? '已提和' : '提和'}</button> :
-        <button disabled={!localReady || !history.some(move => move.seat === 0)} onClick={() => {
-          master.close()
-          cpu.undo()
-          cancel()
-          setPanel(null)
-          playSound('select')
-        }}><Undo2/>悔棋</button>}
-      <button onClick={() => setPanel('resign')}><Flag/>認輸</button>
-    </>
+    !online && <button disabled={!localReady || !history.some(move => move.seat === 0)} onClick={() => {
+      master.close()
+      cpu.undo()
+      cancel()
+      playSound('select')
+    }}><Undo2/>悔棋</button>
+  const lowerActions = !opening && !result && <>
+    {online && <button disabled={room!.drawOffer != null} onClick={() => {
+      setPanel(null)
+      send({ type: 'draw' })
+    }}><Handshake/>{room!.drawOffer === seat ? '已提和' : '提和'}</button>}
+    <button onClick={() => setPanel('resign')}><Flag/>認輸</button>
+  </>
   const toggleMusic = () => setPrefs({ ...prefs, music: !prefs.music })
   const tools = <>
     <button onClick={() => setPanel('rules')} aria-label="玩法說明"><BookOpen/><span>玩法說明</span></button>
@@ -476,14 +481,14 @@ export default function App() {
       case 'lobby': return choosing && room
         ? <Opening key={room.code + room.round} net={{ ...net, room }} chat={chatButton} exit={leave}/>
         : <Lobby net={net} invite={invitation} initial={variant}/>
-      case 'rules': return <Rules variant={variant}/>
+      case 'rules': return <Rules variant={variant} online={paired}/>
       case 'prefs': return <Settings prefs={prefs} update={setPrefs} stats={cpu.stats} classicStats={cpu.classicStats} variant={variant} online={!!room || connecting}/>
       case 'skillInfo': return <div className="skill-help"><SpellIcon skill={explained}/><div>
         <b>{spells[explained].title} · {game.used[rival].includes(explained) ? '已用' : '未用'}</b>
         <p>{spells[explained].info}</p>每局限用一次。
       </div></div>
       case 'history': case 'previous': {
-        const previousGame = cpu.previous?.id !== id ? cpu.previous : null
+        const previousGame = !paired && cpu.previous?.id !== id ? cpu.previous : null
         const archived = panel === 'previous' ? previousGame : null
         return <>
           {previousGame && <div className="tabs">
@@ -544,7 +549,6 @@ export default function App() {
         {room!.deadline && <Timer until={room!.deadline} offset={clockOffset}/>}
         {opponent?.reconnectUntil ? <span className="reconnect">對手斷線 <Timer until={opponent.reconnectUntil} offset={clockOffset}/></span> :
           throwing && <span>擲骰期間不計時</span>}
-        {!panel && !screen.phone && chatButton}
       </div>
   const prompt = screen.phone && (chosen != null || skill) ? message() : ''
   const caption = notice ? <FloatNote key={notice} text={notice}/>
@@ -555,40 +559,39 @@ export default function App() {
     {onCover ? <Cover music={prefs.music} ready={localReady} resume={canContinue} enter={enter} start={startSolo}
       online={() => setPanel('lobby')} rules={() => setPanel('rules')} settings={() => setPanel('prefs')} toggleMusic={toggleMusic}/> : <>
     <div className="landscape" aria-hidden="true">{prefs.motion && sparks.map((style, i) => <i key={i} style={style}/>)}</div>
-    <header>
-      <h1>{inRoom ? <Wordmark/> : <button aria-label="回到封面" onClick={backToCover}><Wordmark/></button>}</h1>
-      <nav aria-label="對戰模式">
-        <button aria-pressed={!inRoom && panel !== 'lobby'} onClick={inRoom ? exitRoom : () => setPanel('difficulty')}><Swords/>電腦對戰</button>
-        <button aria-pressed={inRoom || panel === 'lobby'} onClick={throwing ? returnToLobby : () => setPanel(online ? (result ? 'end' : 'leave') : 'lobby')}><Users/>線上對戰</button>
-      </nav>
-      <div className="tools">{tools}</div>
-    </header>
     <main className="match">
       <section className="table" data-variant={variant} data-opening={opening}>
         <div className="top row">
           {player(rival)}
           <div className="status" role="status">
-            {!screen.phone && <>{turn}<div className="prompt">{message()}</div></>}
-            {screen.phone && network}
+            {!screen.phone && !throwing && <div className="prompt">{message()}</div>}
+            {network}
             {threat && <button className="threat" aria-label="對手已有兩枚靈印，再奪一印即勝" aria-expanded={showThreats} aria-controls={showThreats ? 'threat-list' : undefined}
               onClick={() => { master.hide(); setNotice(''); inspect(showThreats ? null : -1); playSound('preview') }}>
-              <span>對手已有兩枚靈印，再奪一印即勝</span><b aria-hidden="true">第三印</b><ChevronDown aria-hidden="true"/>
+              <span>對手已有兩印<br/>再奪一印即勝</span><b aria-hidden="true">第三印</b><ChevronDown aria-hidden="true"/>
             </button>}
           </div>
-          <div className="actions">{upperActions}</div>
         </div>
         {showThreats && <ThreatList game={game} lines={lines}
           choose={line => inspect(lines.indexOf(line))}/>}
         <Board key={id} game={game} quality={prefs.quality} motion={prefs.motion}
           threat={inspecting ? lines[inspection] : undefined} onPreview={() => inspect(null)}
           chosen={chosen} options={prefs.hints || skill ? options : undefined} sources={sources}
-          overlay={!panel && !chatVisible && !showThreats && !master.strip && caption}
+          overlay={<>{firstTurn}{!panel && !chatVisible && !showThreats && !master.strip && caption}</>}
           onCell={myTurn ? at => { master.hide(); inspect(null); clickCell(at) } : undefined}>
           {opening && dice && <DiceStage key={id} dice={dice} seat={seat} online={throwing}
             motion={prefs.motion} offset={throwing ? clockOffset : 0}
-            blocked={throwing && (reconnecting || !opponent?.online)}
+            disabled={!throwing && !localReady} blocked={throwing && (reconnecting || !opponent?.online)}
             roll={attempt => throwing ? send({ type: 'roll', round: room!.round, attempt }) : cpu.roll()}/>}
         </Board>
+        <div className="table-footer">
+          {opening && soloTable && <DifficultyPicker level={level} locked={locked} disabled={!localReady} change={cpu.setLevel}/>}
+          {throwing && <p className="roll-hint">各擲兩顆骰子，總點數高者先手</p>}
+          {!opening && !choosing && <div className="loss-tray">
+            <Losses history={history} side={sides[rival]} self={false}/>
+            <Losses history={history} side={sides[seat]} self/>
+          </div>}
+        </div>
         <div className="bottom row">
           {player(seat)}
           {opening ? <div className="spells variant-bar">
@@ -603,17 +606,14 @@ export default function App() {
               <SpellIcon skill={s}/><span><b>{spells[s].title}</b><small>{used ? '已施展' : skill === s ? '點擊取消' : spells[s].sub}</small></span>
             </button>
           })}</div>}
-          <div className="actions">{lowerActions}</div>
-          {screen.phone && inRoom && !panel && chatButton}
-          <PhoneTools more={() => setPanel('more')} screen={screen}/>
+          <div className="rail-tools">
+            {quickAction}
+            {inRoom && !panel && chatButton}
+            <PhoneTools more={() => setPanel('more')} screen={screen}/>
+          </div>
         </div>
         {!panel && master.strip}
       </section>
-      {!screen.phone && network}
-      {localNote ? panel !== 'more' && progressNote : <button className="goal" onClick={() => setPanel('rules')}>
-        {classic ? <span>首翻定色，<b>吃光敵棋</b> 或讓對方無棋可走即勝</span> :
-          <><Jewel lit/><span>走入亮格奪印，集滿 <b>3 枚靈印</b> 或吃光敵棋即勝</span></>}
-        <CircleHelp/></button>}
       {cpu.warning && <div className="save-warning" role="alert">{cpu.warning}</div>}
     </main>
     </>}

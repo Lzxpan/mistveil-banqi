@@ -7,7 +7,7 @@ import { once } from 'node:events'
 import { chooseAction } from '../src/game/ai.ts'
 import { DICE_MS } from '../src/protocol.ts'
 import { readSave, waitForSave } from './progress.mjs'
-import { action, button, click, turnLandscape, enter, reloadBoard } from './navigation.mjs'
+import { action, button, click, more, turnLandscape, enter, reloadBoard } from './navigation.mjs'
 
 const port = process.env.TEST_PORT || 3328
 const root = 'http://127.0.0.1:' + port
@@ -62,9 +62,15 @@ async function checkRolls(pages, dice) {
     assert.ok(at > 0)
     return faces[0] + faces[1]
   })
-  await Promise.all(pages.flatMap(p => totals.map((sum,seat) => {
+  await Promise.all(pages.flatMap(p => totals.map(async (sum,seat) => {
     const side = stage(p).locator(`.dice-side[data-seat="${seat}"][data-total="${sum}"]`)
-    return side.filter({hasText:dice.rolls[seat].faces.join(' ＋ ') + ' ＝ ' + sum}).waitFor()
+    await side.filter({hasText:dice.rolls[seat].faces.join(' ＋ ') + ' ＝ ' + sum}).waitFor()
+    const pips = await side.locator('.die').evaluateAll(dice => dice.map(die => {
+      const box = die.getBoundingClientRect()
+      const top = document.elementFromPoint(box.x + box.width/2,box.y + box.height/2)?.closest('.die-face')
+      return top?.querySelectorAll('i').length
+    }))
+    assert.deepEqual(pips,dice.rolls[seat].faces,'兩顆骰子朝上的點數應與骰果相同')
   })))
   if (totals[0] !== totals[1]) return totals[0] > totals[1] ? 0 : 1
   await Promise.all(pages.map(p=>button(p,'重新擲骰').waitFor()))
@@ -111,16 +117,36 @@ async function rollOnline(player, opponent, attempt) {
   return dice
 }
 
+async function checkOnlineSettings(page) {
+  const menu = await more(page)
+  assert.doesNotMatch(await menu.innerText(),/電腦對戰|難度|初階|中階|高階/)
+  await click(menu,'對局設定')
+  await dialog(page,'對局設定')
+  const settings = modal(page)
+  assert.deepEqual(await settings.locator('.stats').evaluateAll(rows=>rows.map(row=>row.dataset.category)),['online'])
+  assert.doesNotMatch(await settings.innerText(),/初階|中階|高階/)
+  await click(settings,'關閉')
+  await action(page,'玩法說明')
+  await click(page,'對局方式')
+  const rules = await modal(page).locator('.guide').innerText()
+  assert.match(rules,/線上對戰/)
+  assert.doesNotMatch(rules,/電腦對戰|難度/)
+  await click(page,'關閉')
+}
+
 async function startOnline(a,b,checkReload = false) {
   const pages = [a,b]
   for (const p of pages) {
-    await p.locator('.network').waitFor()
+    await p.locator('.network').waitFor({state:'attached'})
     await stage(p).waitFor()
     assert.equal(latest.get(p).round,1)
     assert.deepEqual(latest.get(p).dice,freshDice)
     assert.ok(await square(p,0).isDisabled())
     assert.equal(await cells(p).count(),0)
-    assert.equal(await stage(p).locator('.dice-side').first().getAttribute('data-seat'),String(latest.get(p).seat))
+    const diceSeats = await stage(p).locator('.dice-side').evaluateAll(els => els.map(el => Number(el.dataset.seat)))
+    assert.deepEqual(diceSeats,[1-latest.get(p).seat,latest.get(p).seat],'擲骰、名牌與損子都應左對手、右自己')
+    assert.equal(await p.locator('.difficulty-picker,.tier,.queued').count(),0)
+    if (checkReload) await checkOnlineSettings(p)
   }
   for (let attempt = 1; ; attempt++) {
     const one = await rollOnline(a,b,attempt)
@@ -190,7 +216,7 @@ async function rematchOrder(a, b) {
 async function checkOpening(a,b,first) {
   await Promise.all([a,b].map(async page => {
     await modal(page).waitFor({state:'hidden'})
-    await page.locator('.network').waitFor()
+    await page.locator('.network .clock').waitFor()
   }))
   const host = latest.get(a)
   const guest = latest.get(b)
@@ -201,6 +227,7 @@ async function checkOpening(a,b,first) {
   assert.ok(host.deadline > host.now)
   assert.equal(host.game.turn, first)
   for (const page of [a,b]) {
+    assert.equal(await page.locator('.difficulty-picker,.tier,.queued').count(),0)
     const mine = latest.get(page).seat === host.game.turn
     assert.equal(await page.locator('main .turn').innerText(), mine ? '你的回合' : '對手回合')
   }
@@ -227,18 +254,21 @@ try {
   const a = await newPage(1366, 768)
   assert.equal(await a.locator('main .square').count(),32)
   await stage(a).waitFor()
+  assert.equal(await a.locator('header:visible').count(),0)
+  await button(a,'更多').waitFor()
   await snap(a,'dice-solo')
-  await click(a,'玩法說明')
+  await action(a,'玩法說明')
   await snap(a,'rules')
   for (const tab of ['暗棋規則','對局方式','奪印與棋術']) await click(a,tab)
   await click(a,'關閉')
-  await click(a,'電腦難度 中階')
-  await a.locator('dialog .option').last().click()
+  await click(a.locator('.difficulty-picker'),'高階')
   await button(a,'電腦難度 高階').waitFor()
-  await click(a,'對局設定')
+  await action(a,'對局設定')
   await a.getByRole('switch',{name:'背景配樂'}).click()
   await click(a,'關閉')
   const soloFirst = await startSolo(a)
+  await button(a,'電腦難度 高階').waitFor()
+  assert.equal(await a.locator('.difficulty-picker').count(),0)
   const edge = await square(a,7).locator('.face').count() ? 15 : 7
   await square(a,edge).focus()
   await a.keyboard.press('ArrowRight')
@@ -267,7 +297,7 @@ try {
   await cells(a).first().waitFor()
   assert.deepEqual(await state(a),before)
   assert.deepEqual(await soloDice(a),savedRolls)
-  await click(a,'棋譜')
+  await action(a,'棋譜')
   await a.locator('dialog .dice-summary').getByText(soloFirst === 0 ? '我方先手' : '對手先手').waitFor()
   await click(a,'回到開局')
   assert.equal(await a.locator('dialog .open').count(),0)
@@ -280,19 +310,21 @@ try {
   await click(a,'悔棋')
   await waitForSave(a, s => s.current.match.game.history.length === moves.length)
   await a.waitForFunction(n=>document.querySelectorAll('main .open').length === n,initial)
-  await click(a,'認輸')
+  await action(a,'認輸')
   await click(a,'確認認輸')
   await dialog(a,'惜敗')
   await click(a,'再戰一局')
   await startSolo(a)
-  await click(a,'重開')
+  await action(a,'重開')
   await click(a,'確認重新開局')
   await startSolo(a)
   const solo = await readSave(a)
   assert.equal(solo.previous.game.result.reason, 'resign')
   assert.equal(solo.stats.hard.lose, 1)
   console.log('✔ 單機擲骰、電腦回應、棋術、讀檔、回放、悔棋、結算、再戰與重開')
-  await click(a,'線上對戰')
+  await action(a,'線上對戰')
+  await dialog(a,'線上對戰')
+  assert.equal(await a.locator('.difficulty-picker,.tier,.queued').count(),0)
   await snap(a,'lobby')
   await click(a,'建立好友房')
   const code = await a.locator('dialog .code').innerText()
@@ -302,7 +334,7 @@ try {
   const greeting = '比比看誰能擲到 <b>12 點</b>！'
   const answer = '好，祝你好運！'
   await Promise.all([a,b].map(async p=>{
-    await p.locator('.network').waitFor()
+    await p.locator('.network').waitFor({state:'attached'})
     await stage(p).waitFor()
     await turnLandscape(p)
   }))
@@ -329,7 +361,7 @@ try {
   await second.locator('.rival-skills [data-skill=swap]').filter({hasText:'已用'}).waitFor()
   assert.deepEqual(await state(a),await state(b))
   assert.equal(await first.locator('.self .jewel.lit').count(),1)
-  assert.equal(await second.locator('.top .jewel.lit').count(),1)
+  assert.equal(await second.locator('.player:not(.self) .jewel.lit').count(),1)
   await snap(a,'online')
   await snap(b,'online-mobile')
   const { game: position, deadline } = latest.get(a)
@@ -348,7 +380,7 @@ try {
   await Promise.all([a,b].map(p=>closeChat(p)))
   await unread.waitFor({state:'hidden'})
   await reloadBoard(b)
-  await b.locator('.network').waitFor()
+  await b.locator('.network .clock').waitFor()
   await openChat(b)
   for (const text of [greeting, answer, inGame]) await readMessage(b,text)
   await closeChat(b)
@@ -358,7 +390,7 @@ try {
     assert.deepEqual(latest.get(p).game,position)
     assert.equal(latest.get(p).deadline,deadline)
   }
-  await click(a,'提和')
+  await action(a,'提和')
   await dialog(b,'對手提和')
   await click(b,'同意和棋')
   await Promise.all([a,b].map(p=>dialog(p,'和棋')))
@@ -389,7 +421,7 @@ try {
   await click(b,'關閉')
   await click(a,'離開房間')
   console.log('✔ 連結加入好友房、單方擲骰後重整、雙照、移形、奪印、提和、再戰選序與離房')
-  await click(a,'線上對戰')
+  await action(a,'線上對戰')
   await click(a,'快速配對')
   await a.getByRole('heading',{name:/搜尋對手中/}).waitFor()
   assert.equal(latest.get(a).mode,'match')
@@ -432,6 +464,8 @@ try {
   assert.deepEqual(await state(a),await state(b))
   console.log('✔ 完整對局',game.history.length,'手',game.result.reason,game.scores)
   await click(a,'回看棋譜')
+  await modal(a).locator('.replay-title').filter({hasText:'線上對戰'}).waitFor()
+  assert.equal(await button(modal(a),'上一局').count(),0,'線上棋譜不應混入上局電腦難度')
   await snap(a,'finished')
   await click(a,'關閉')
   const previousCode = latest.get(a).code

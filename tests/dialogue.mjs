@@ -327,6 +327,7 @@ async function settings() {
 
 async function silentBrowser() {
   const page = await visit(false)
+  await page.clock.install()
   await page.evaluate(()=>{ window.AudioContext = undefined })
   await enter(page)
   const quote = line(page)
@@ -334,9 +335,35 @@ async function silentBrowser() {
   await ask(page).click()
   await page.locator('.master-talk .answer').first().click()
   assert.ok(sayings.challenge.includes(await quote.innerText()))
+  // Let the conversational cooldown expire so an opening remark and the
+  // two-second first-turn notice really are on the board at the same time.
+  await page.clock.fastForward(21_000)
+  // Test hit targets on a human turn. During CPU play they are disabled.
+  await page.evaluate(()=>{
+    const random = crypto.getRandomValues.bind(crypto)
+    const dice = [5,5,0,0]
+    crypto.getRandomValues = array=>{
+      if (!(array instanceof Uint8Array) || array.length !== 1) return random(array)
+      array[0] = dice.shift()
+      if (!dice.length) crypto.getRandomValues = random
+      return array
+    }
+  })
+  await roll([page])
+  const opener = page.locator('main .first-turn')
+  assert.equal(await opener.innerText(),'玩家開局')
+  assert.ok(sayings.humanFirst.includes(await quote.innerText()),'玄機子的台詞應符合先手')
+  await inspect(page,'opening-remark')
+  assert.ok(await opener.evaluate(el=>{
+    const note = document.querySelector('.float-note.master-talk')
+    return getComputedStyle(el).pointerEvents === 'none' &&
+      note.getBoundingClientRect().bottom <= el.getBoundingClientRect().top
+  }),'開局提示不攔截操作，也不遮住台詞')
+  await opener.waitFor({state:'hidden'})
+  assert.ok(await quote.isVisible(),'先手提示結束時，四秒台詞仍應保留')
   assert.equal(requests.get(page).length,0)
   await page.close()
-  console.log('✔ 瀏覽器無法播放音訊時仍能閱讀及回話')
+  console.log('✔ 無音訊時仍能閱讀及回話，開局提示與台詞可同時顯示且不攔截棋格')
 }
 
 async function online() {

@@ -3,13 +3,19 @@ import assert from 'node:assert/strict'
 export const button = (scope,name) => scope.getByRole('button',{name,exact:true})
 export const click = (scope,name) => button(scope,name).click()
 
-// Reach commands through the actual compact menu when the toolbar is hidden.
+export async function more(page) {
+  const menu = page.getByRole('dialog',{name:'更多',exact:true})
+  if (!await menu.isVisible()) await click(page,'更多')
+  await menu.waitFor()
+  return menu
+}
+
+// The rails keep common controls. Other commands live in 更多 on every device.
 export async function action(page,name) {
   const target = button(page,name)
-  const menu = button(page,'更多')
-  await target.or(menu).first().waitFor()
-  if (!await target.isVisible()) await menu.click()
-  await target.click()
+  await target.or(button(page,'更多')).first().waitFor()
+  if (await target.isVisible()) return target.click()
+  await click(await more(page),name)
 }
 
 // A portrait phone can only resume by rotating. Desktop windows of the

@@ -58,6 +58,8 @@ async function visible(page, quality) {
     assert.equal(await token.evaluate(t=>getComputedStyle(t).opacity),'0')
     assert.equal(await canvas.evaluate(c=>getComputedStyle(c).pointerEvents),'none')
     assert.ok(await canvas.evaluate(c=>c.width >= c.clientWidth && c.height === Math.round(c.width/2)))
+    assert.deepEqual(await canvas.boundingBox(),await page.locator('main .grid').boundingBox(),
+      '3D 玉棋應精準覆蓋 32 格，範圍不含下方損子')
   }
 }
 
@@ -75,10 +77,11 @@ try {
   await click(p,'開始擲骰')
   while (await p.locator('.dice-stage').count()) {
     const reroll = p.getByRole('button',{name:'重新擲骰'})
-    await reroll.or(p.locator('main .turn').filter({hasNotText:'擲骰定先手'})).waitFor()
+    await reroll.or(p.locator('.table[data-opening=false]')).waitFor()
     if (await reroll.isVisible()) await reroll.click()
   }
   await p.locator('.turn').filter({hasText:'你的回合'}).waitFor()
+  await visible(p,'standard')
   const squares = p.locator('main .square')
   assert.equal(await squares.count(),32)
   assert.ok(await squares.evaluateAll(items=>items.every(el=>{

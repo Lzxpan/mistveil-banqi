@@ -20,8 +20,6 @@
 .variant-bar .variant-picker button { font-size:clamp(15px,2cqw,21px); width:10em; min-height:2.45em }
 .lobby .variant-picker,.panel > .variant-picker { margin-bottom:18px }
 .room-variant { color:var(--aqua); margin-bottom:0 }
-.tools .music-switch { position:relative; color:var(--gold) }
-.tools .music-switch[aria-pressed=false] { color:#cbd5d8 }
 .music-switch[aria-pressed=false]::after {
   content:''; position:absolute; width:1.5em; height:2px; transform:rotate(45deg);
   background:currentColor; box-shadow:0 1px 1px #001822;
@@ -81,8 +79,5 @@
   .threat-lines button { width:100%; padding:4px }
 }
 @media(max-width:380px) {
-  .tools { gap:10px }
-  .tools .icon { width:26px }
-  .app header h1 img { width:118px }
   .variant-picker button { font-size:14px; padding:.4em .25em }
 }

@@ -71,7 +71,7 @@ export function SpellIcon({ skill }: { skill: Skill }) {
   return <span aria-hidden="true" className={'spell-art ' + skill}/>
 }
 
-export function Rules({ variant }: { variant: Variant }) {
+export function Rules({ variant, online }: { variant: Variant, online: boolean }) {
   const [tab, set] = useState(variant === 'classic' ? 1 : 0)
   return <>
     <div className="tabs">{['奪印與棋術', '暗棋規則', '對局方式'].map((t, i) =>
@@ -103,10 +103,12 @@ export function Rules({ variant }: { variant: Variant }) {
         <p><b>炮、砲</b> 平時走一格。吃子必須沿橫或直線，隔著恰好一枚明子或暗子，可跨空格吃掉任何階級的敵方明子。</p>
         <h3>勝負與和局</h3><p>吃光敵子或令對方無棋可走即獲勝。奪印局也可先集滿三印獲勝。相同局面且同方行棋出現三次，或連續 60 手未吃子也未翻棋，判為和局。</p>
       </> : <>
-        <h3>電腦對戰</h3>
-        <p>點「開始擲骰」後，你和電腦各擲兩顆六面骰，總點數較高的一方先手。同點再點「重新擲骰」。行棋不限時間。第一次擲骰即鎖定難度，此後調整將於下一局生效。</p>
-        <p>悔棋會撤回你最近一手和電腦的回應，先手不變。棋局自動存在這個瀏覽器。若其他分頁已更新進度，可載入最新對局或保留本頁練習。練習局可隨時調整難度，不計戰績。</p>
-        <p>「上一局」保留最近一次結束的正式電腦對戰，包含認輸。中途重開、練習及線上對戰都不會取代它。</p>
+        {!online && <>
+          <h3>電腦對戰</h3>
+          <p>點「開始擲骰」後，你和電腦各擲兩顆六面骰，總點數較高的一方先手。同點再點「重新擲骰」。行棋不限時間。第一次擲骰即鎖定難度，此後調整將於下一局生效。</p>
+          <p>悔棋會撤回你最近一手和電腦的回應，先手不變。棋局自動存在這個瀏覽器。若其他分頁已更新進度，可載入最新對局或保留本頁練習。練習局可隨時調整難度，不計戰績。</p>
+          <p>「上一局」保留最近一次結束的正式電腦對戰，包含認輸。中途重開、練習及線上對戰都不會取代它。</p>
+        </>}
         <h3>線上對戰</h3>
         <p>快速配對只會找相同玩法的對手。好友房由房主選擇玩法。要和指定朋友下棋，請建立好友房，分享房號或邀請連結。</p>
         <p>第一局雙方各自點「開始擲骰」，兩顆骰子總點數高的一方先手。同點時雙方都要再擲一次。起手骰可在棋譜查看。原房再戰時改由雙方選先後手，同選則抽籤。</p>
@@ -186,7 +188,7 @@ export function Settings({ prefs, update, stats, classicStats, variant, online }
       <h3>本機戰績</h3>
       <VariantPicker value={group} change={setGroup} label="戰績玩法"/>
       {(['easy', 'normal', 'hard', 'legacy', 'online'] as const).map(k => {
-        if (k === 'legacy' && group === 'classic') return null
+        if ((online && k !== 'online') || (k === 'legacy' && group === 'classic')) return null
         const { win, lose, draw } = (group === 'classic' ? classicStats : stats)[k]
         const total = win + lose + draw
         const label = k === 'online' ? '線上對戰' : k === 'legacy' ? '未分級' : levels[k]
@@ -195,7 +197,7 @@ export function Settings({ prefs, update, stats, classicStats, variant, online }
           <span>{total ? Math.round(win / total * 100) + '%' : '—'}</span>
         </p>
       })}
-      <p className="minor">勝率以勝局除以總局數，包含和局。舊版電腦戰績列為未分級，練習局不列入。</p>
+      <p className="minor">勝率以勝局除以總局數，包含和局。{!online && '舊版電腦戰績列為未分級，練習局不列入。'}</p>
     </div>
   </div>
 }

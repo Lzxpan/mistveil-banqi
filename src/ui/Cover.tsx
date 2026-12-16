@@ -59,10 +59,10 @@ export function PhoneTools({ more, screen }: {
 }) {
   const { supported, full, toggle } = screen
   return <div className="phone-tools">
-    {supported && <button aria-label={full ? '退出全螢幕' : '全螢幕'} aria-pressed={full} onClick={toggle}>
+    {screen.phone && supported && <button aria-label={full ? '退出全螢幕' : '全螢幕'} aria-pressed={full} onClick={toggle}>
       {full ? <Minimize/> : <Maximize/>}
     </button>}
-    <button aria-label="更多" onClick={more}><MoreHorizontal/></button>
+    <button aria-label="更多" onClick={more}><MoreHorizontal/><span>更多</span></button>
   </div>
 }
 

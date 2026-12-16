@@ -1,0 +1,36 @@
+/* A passive plaque over the board. The first move and the clock start immediately. */
+.first-turn {
+  position:absolute; z-index:11; left:50%; top:50%; transform:translate(-50%,-50%);
+  pointer-events:none; user-select:none; white-space:nowrap;
+  display:flex; align-items:center; gap:.65em; padding:.35em .88em;
+  font:700 clamp(19px,5cqw,52px)/1.25 var(--serif); letter-spacing:.11em;
+  color:#ffe7ac; text-shadow:0 .04em .09em #001e1d;
+  background:linear-gradient(115deg,#0a4942e8,#042529ed 50%,#0a443fe8);
+  border:1px solid #ffe4a3; border-radius:.23em;
+  outline:1px solid #ffd99170; outline-offset:-.12em;
+  box-shadow:0 .1em .37em #001c1aaa,inset 0 0 .48em #7edbc633;
+  animation:first-turn 2s ease-out both;
+}
+.first-turn[data-self=true] { color:#bbffea }
+.first-turn::before, .first-turn::after {
+  content:''; width:.28em; aspect-ratio:1; transform:rotate(45deg);
+  border:1px solid #ffdf92; background:linear-gradient(135deg,#eaffd0,#46b9a0 55%,#145651);
+  box-shadow:0 0 .18em #8feec695;
+}
+.first-turn::after { margin-left:-.11em }
+@keyframes first-turn {
+  0%,100% { opacity:0 }
+  7.5%,87.5% { opacity:1 }
+}
+@media(prefers-reduced-motion:reduce) {
+  .first-turn { animation:none }
+}
+
+/* On narrow boards, keep simultaneous chat or dialogue above the plaque.
+   The caption regains its normal height as soon as the plaque disappears. */
+@container (max-width:338px) {
+  .first-turn ~ .float-note { top:1%; padding-block:.1em; line-height:1.2 }
+}
+@container (max-width:270px) {
+  .first-turn ~ .float-note span { -webkit-line-clamp:1; max-height:1.2em }
+}

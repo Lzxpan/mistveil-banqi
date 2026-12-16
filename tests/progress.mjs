@@ -6,7 +6,7 @@ import { once } from 'node:events'
 import { existsSync } from 'node:fs'
 import { chromium } from 'playwright-core'
 import { applyAction, createMatch } from '../src/game/rules.ts'
-import { action, button, click, turnLandscape, enter, reloadBoard } from './navigation.mjs'
+import { action, button, click, more, turnLandscape, enter, reloadBoard } from './navigation.mjs'
 
 function accessSave(page, setup) {
   return page.evaluate(setup => new Promise((resolve,reject) => {
@@ -96,9 +96,33 @@ async function setupBoard(page,ply,dice = settledDice(ply%2)) {
   await reloadBoard(page)
   await myTurn(page)
 }
+async function checkPicker(page,selected,locked = false) {
+  const picker = page.locator('.difficulty-picker')
+  await button(page,'電腦難度 ' + selected).waitFor()
+  await picker.getByRole('button',{name:selected,exact:true,pressed:true,disabled:locked}).waitFor()
+  assert.equal(await picker.getByRole('button').count(),3)
+  for (const level of ['初階','中階','高階']) {
+    const choice = button(picker,level)
+    assert.ok(await choice.isVisible())
+    assert.equal(await choice.getAttribute('aria-pressed'),String(level === selected))
+    assert.equal(await choice.isDisabled(),locked)
+  }
+}
 async function setLevel(page,level) {
-  await action(page,'電腦對戰')
+  await page.locator('.player .tier').click()
   await page.locator('dialog .option').filter({hasText:level}).click()
+}
+async function checkQueued(page,level) {
+  await page.locator('.player .queued').filter({hasText:level}).waitFor()
+  const menu = await more(page)
+  await menu.locator('.local-note').filter({hasText:'下局 ' + level}).waitFor()
+  await click(menu,'關閉')
+}
+async function checkPractice(page) {
+  await page.locator('.player.practicing').waitFor()
+  const menu = await more(page)
+  await button(menu,'返回正式對局').waitFor()
+  await click(menu,'關閉')
 }
 async function coords(scope) {
   for (const [axis,labels] of [['files','ABCDEFGH'],['ranks','1234']]) {
@@ -117,7 +141,7 @@ async function tactics(context) {
   const board = page.locator('main')
   await setupBoard(page,4)
   await coords(board)
-  assert.equal(await board.getByText(watch).count(),0)
+  assert.equal(await button(board,watch).count(),0)
   await click(page,'對手踏風，未用，查看說明')
   await page.locator('dialog').filter({hasText:'斜走'}).waitFor()
   await click(page,'關閉')
@@ -149,7 +173,7 @@ async function tactics(context) {
   assert.deepEqual(reply.current.match.game.history[5],position(6,1).game.history[5])
   await myTurn(page)
   await setupBoard(page,10)
-  await page.getByText(watch).waitFor()
+  await button(board,watch).waitFor()
   for (const skill of ['swap','diagonal']) {
     await page.locator('.rival-skills [data-skill=' + skill + ']').filter({hasText:'已用'}).waitFor()
   }
@@ -157,7 +181,7 @@ async function tactics(context) {
   for (const view of [desktop,phone,{width:320,height:640},{width:844,height:390}]) {
     await snapshot(page,'threat-' + view.width,view)
     await coords(board)
-    assert.ok(await page.getByText(watch).isVisible())
+    assert.ok(await button(board,watch).isVisible())
   }
   console.log('✔ 主盤座標、印路預覽與 Esc、先選子移形、D2→E3 踏風反吃、兩印提醒與對手棋術')
 }
@@ -176,12 +200,16 @@ async function formalGame(context) {
       return original(array)
     }
   })
-  await setLevel(page,'高階')
-  await button(page,'電腦難度 高階').waitFor()
+  await checkPicker(page,'中階')
+  for (const level of ['初階','中階','高階']) {
+    await click(page.locator('.difficulty-picker'),level)
+    await checkPicker(page,level)
+  }
   await click(page,'開始擲骰')
   await button(page,'重新擲骰').waitFor()
   await setLevel(page,'初階')
-  await page.locator('.local-note').filter({hasText:'下局 初階'}).waitFor()
+  await checkQueued(page,'初階')
+  await checkPicker(page,'高階',true)
   const tie = (await readSave(page)).current
   assert.equal(tie.level,'hard')
   assert.equal(tie.nextLevel,'easy')
@@ -193,7 +221,7 @@ async function formalGame(context) {
   await setupBoard(page,14,played.dice)
   await button(page,'電腦難度 高階').waitFor()
   await setLevel(page,'中階')
-  await page.locator('.local-note').filter({hasText:'下局 中階'}).waitFor()
+  await checkQueued(page,'中階')
   await snapshot(page,'pending-level')
   await square(page,1).click()
   await square(page,2).click()
@@ -206,10 +234,11 @@ async function formalGame(context) {
   assert.equal(win.stats.hard.win,1)
   assert.equal(win.stats.normal.win,0)
   await click(page,'再戰一局')
-  await button(page,'上一局棋譜').waitFor()
+  await checkPicker(page,'中階')
+  await button(await more(page),'上一局棋譜').waitFor()
   await reloadBoard(page)
-  await button(page,'電腦難度 中階').waitFor()
-  await click(page,'上一局棋譜')
+  await checkPicker(page,'中階')
+  await action(page,'上一局棋譜')
   const replay = page.locator('dialog')
   await replay.locator('.replay-title').filter({hasText:/高階.*3 比 2/}).waitFor()
   await replay.locator('.dice-summary').filter({hasText:'我方先手'}).waitFor()
@@ -264,7 +293,7 @@ async function tabs(context) {
   const official = await readSave(a)
   assert.deepEqual(official.current.match.game.history[0].action,flip(0))
   await click(b,'保留本頁練習')
-  await button(b,'返回正式對局').waitFor()
+  await checkPractice(b)
   assert.equal((await practice(b)).match.game.history.length,0)
   await setLevel(b,'初階')
   await button(b,'電腦難度 初階').waitFor()
@@ -276,7 +305,7 @@ async function tabs(context) {
   assert.notEqual(saved.id,official.current.id)
   assert.deepEqual(saved.match.game.history[0].action,flip(31))
   await reloadBoard(b)
-  await button(b,'返回正式對局').waitFor()
+  await checkPractice(b)
   assert.deepEqual(await practice(b),saved)
   await snapshot(b,'practice-mobile',phone)
   await action(b,'認輸')
@@ -288,7 +317,7 @@ async function tabs(context) {
   await myTurn(a)
   assert.deepEqual(await readSave(a),official)
   assert.equal(await practice(a),null)
-  await click(b,'返回正式對局')
+  await action(b,'返回正式對局')
   await myTurn(b)
   assert.equal(await practice(b),null)
   await b.locator('main .open[data-at="0"]').waitFor()
@@ -324,7 +353,7 @@ async function staleWrites(context) {
   assert.deepEqual(official.current.match.game.history[0].action,flip(0))
   await a.locator('main .open[data-at="0"]').waitFor()
   await click(b,'保留本頁練習')
-  await button(b,'返回正式對局').waitFor()
+  await checkPractice(b)
   assert.deepEqual((await practice(b)).match.game.history[0].action,flip(31))
   assert.deepEqual(await readSave(b),official)
   await b.close()
@@ -391,7 +420,7 @@ async function migration(context) {
   await reloadBoard(page)
   await myTurn(page)
   assert.deepEqual(await readSave(page),imported)
-  await click(page,'認輸')
+  await action(page,'認輸')
   await click(page,'確認認輸')
   await page.getByRole('dialog',{name:'惜敗'}).waitFor()
   const after = await readSave(page)

@@ -10,6 +10,7 @@ import { readSave, waitForSave } from './progress.mjs'
 const port = process.env.TEST_PORT || 3527
 const root = 'http://127.0.0.1:' + port
 const desktop = [1366,768]
+const tablet = [1024,768]
 const portrait = [390,844]
 const compact = [320,568]
 // CSS viewports. 640×360 under DPR 2 and 3 represents 720p and 1080p.
@@ -19,9 +20,9 @@ const myTurn = page => page.locator('main .square[data-at="0"][aria-disabled="fa
 const errors = []
 let browser
 
-async function openPage([width,height],mobile,fullscreen = true,dpr = 2) {
+async function openPage([width,height],{mobile = false,fullscreen = true,dpr = 2,touch = mobile}) {
   const page = await browser.newPage({
-    viewport:{width,height},isMobile:mobile,hasTouch:mobile,deviceScaleFactor:mobile ? dpr : 1,locale:'zh-TW',
+    viewport:{width,height},isMobile:mobile,hasTouch:touch,deviceScaleFactor:touch ? dpr : 1,locale:'zh-TW',
     userAgent: mobile && dpr === 1 ? devices['Pixel 5'].userAgent : undefined,
   })
   page.setDefaultTimeout(10000)
@@ -119,27 +120,47 @@ async function inspect(page,size,label,insets = [0,0,0,0]) {
   const [width,height] = size
   const [left,right,top,bottom] = insets
   const w = width-left-right, h = height-top-bottom
-  const minimum = size === desktop ? 0 : Math.min((w - (h < 360 ? 168 : 144))/8,(h-16)/4)
+  // Scale the available grid, excluding the minimum rail widths and the
+  // 16 px rim. A 1366 × 768 desktop should have 129.84 px squares.
+  const rails = 64 + (h < 360 ? 88 : 64)
+  const expected = .85 * Math.min((w-rails-16)/8,(h-16)/4)
   await resize(page,size)
   const name = label + '-' + width + 'x' + height
-  const {failures,side} = await page.evaluate(({width,height,minimum,left,right,top,bottom})=>{
+  const {failures,side} = await page.evaluate(({width,height,expected,left,right,top,bottom})=>{
     const failures = []
     const board = document.querySelector('main .grid').getBoundingClientRect()
     const cells = [...document.querySelectorAll('main .square')]
-    if (minimum > 0) {
-      const wood = document.querySelector('main .wood').getBoundingClientRect()
-      if (wood.left < left-.5 || wood.top < top-.5 ||
-          wood.right > width-right+.5 || wood.bottom > height-bottom+.5) failures.push('棋盤超出安全區')
-      for (const self of [false,true]) {
-        const player = document.querySelector(self ? '.player.self' : '.player:not(.self)')
-        const r = player.getBoundingClientRect()
-        if (!r.width || (self ? r.left < board.right-.5 : r.right > board.left+.5)) failures.push('名牌位置錯誤')
-        if (!player.querySelector('.losses')?.checkVisibility()) failures.push('被吃棋子區不可見')
-      }
-      if (!document.querySelector('.network') && !document.querySelector('.player .level')?.checkVisibility())
-        failures.push('難度未常駐')
-      if (!document.querySelector('.player.self.active .turn')?.innerText.includes('你的回合')) failures.push('回合提示不明確')
+    const wood = document.querySelector('main .wood').getBoundingClientRect()
+    const middle = (left+width-right)/2
+    if (wood.left < left-.5 || wood.top < top-.5 ||
+        wood.right > width-right+.5 || wood.bottom > height-bottom+.5) failures.push('棋盤超出安全區')
+    if (Math.abs(wood.top-top) > .5 || Math.abs((wood.left+wood.right)/2-middle) > .5)
+      failures.push('棋盤應置中並貼齊安全區上緣')
+    if (document.querySelector('.app > header')?.checkVisibility()) failures.push('對局仍顯示頂欄')
+    if (document.querySelectorAll('.loss-tray > .losses').length !== 2) failures.push('應有雙方損子區')
+    for (const self of [false,true]) {
+      const side = self ? '.self' : ':not(.self)'
+      const player = document.querySelector((self ? '.bottom' : '.top') + ' .player' + side)
+      const r = player?.getBoundingClientRect()
+      if (!r?.width || (self ? r.left < wood.right-.5 : r.right > wood.left+.5)) failures.push('名牌位置錯誤')
+      const losses = document.querySelector('.loss-tray > .losses' + side)
+      const tray = losses?.getBoundingClientRect()
+      if (!losses?.checkVisibility() || !tray.width || !tray.height || tray.top < wood.bottom-.5 ||
+          tray.bottom > height-bottom+.5 || tray.left < left-.5 || tray.right > width-right+.5 ||
+          (self ? tray.left < middle-.5 : tray.right > middle+.5))
+        failures.push((self ? '我方' : '對手') + '損子區位置錯誤')
+      const slots = [...(losses?.querySelectorAll('.lost-slots > span') || [])].map(el=>el.getBoundingClientRect())
+      if (slots.length !== 16 || slots.some((slot,i) =>
+        !slot.width || !slot.height || slot.left < tray.left-.5 || slot.right > tray.right+.5 ||
+        slot.top < tray.top-.5 || slot.bottom > tray.bottom+.5 ||
+        Math.abs(slot.top-slots[i<8 ? 0 : 8].top) > .5 || Math.abs(slot.left-slots[i%8].left) > .5 ||
+        (i%8 > 0 && slot.left < slots[i-1].right-.5) || (i >= 8 && slot.top < slots[i-8].bottom-.5)))
+        failures.push((self ? '我方' : '對手') + '損子需分成兩行，每行 8 顆')
     }
+    if (document.querySelector('.network')) {
+      if (document.querySelector('.level,.difficulty-picker')) failures.push('線上對戰顯示難度')
+    } else if (!document.querySelector('.player .level')?.checkVisibility()) failures.push('難度未常駐')
+    if (!document.querySelector('.player.self.active .turn')?.innerText.includes('你的回合')) failures.push('回合提示不明確')
     if (document.documentElement.scrollWidth > width || innerWidth > width) failures.push('頁面水平溢出')
     if (cells.length !== 32) failures.push('棋格數量 ' + cells.length)
     let side = Infinity
@@ -147,6 +168,8 @@ async function inspect(page,size,label,insets = [0,0,0,0]) {
       const r = cell.getBoundingClientRect()
       const at = 'ABCDEFGH'[i%8] + (1+Math.floor(i/8))
       side = Math.min(side,r.width,r.height)
+      if (Math.abs(r.width-expected) > .05 || Math.abs(r.height-expected) > .05)
+        failures.push(at + ' 單格 ' + r.width + '×' + r.height + 'px，應為 ' + expected.toFixed(2) + 'px')
       if (+cell.dataset.at !== i || !cell.ariaLabel.startsWith(at + ' ') ||
         Math.abs(r.x - (board.x + i%8 * board.width/8)) > 1 ||
         Math.abs(r.y - (board.y + Math.floor(i/8)*board.height/4)) > 1) failures.push(at + ' 格位錯誤')
@@ -160,7 +183,6 @@ async function inspect(page,size,label,insets = [0,0,0,0]) {
         }
       }
     }
-    if (side + .05 < minimum) failures.push('單格 ' + side + 'px，至少應為 ' + minimum + 'px')
     const controls = 'button:not(.square),.player,.scores,.turn,.prompt,.clock,.network'
     for (const el of document.querySelectorAll(controls)) {
       if (!el.checkVisibility({visibilityProperty:true,opacityProperty:true}) || el.closest('.float-note')) continue
@@ -169,19 +191,19 @@ async function inspect(page,size,label,insets = [0,0,0,0]) {
       // chessboard must still be reachable without any scrolling.
       const short = height-top-bottom < 320
       const clipped = r.top < top-.5 || r.bottom > height-bottom+.5
-      if (minimum > 0 && r.width && (r.left < left-.5 || r.right > width-right+.5 || (!short && clipped)))
+      if (r.width && (r.left < left-.5 || r.right > width-right+.5 || (!short && clipped)))
         failures.push((el.ariaLabel || el.className) + ' 超出安全區')
       if (Math.min(r.right,board.right) - Math.max(r.left,board.left) > .5 &&
           Math.min(r.bottom,board.bottom) - Math.max(r.top,board.top) > .5) {
         failures.push((el.ariaLabel || el.innerText || el.className) + ' 與棋格重疊')
       }
-      if (!short && el.matches('.spell,.scores,.seal-routes button,.rival-skills button,.phone-tools button,.chat-control') &&
+      if (!short && el.matches('.spell,.scores,.seal-routes button,.rival-skills button,.rail-tools button,.level') &&
           !el.contains(document.elementFromPoint(r.x + r.width/2,r.y + r.height/2))) {
         failures.push((el.ariaLabel || el.innerText) + ' 無法直接操作')
       }
     }
     return {failures,side}
-  },{width,height,minimum,left,right,top,bottom})
+  },{width,height,expected,left,right,top,bottom})
   await shot(page,name)
   assert.deepEqual(failures,[],name + ' ' + failures.join('、'))
   console.log('✔ ' + name + ' 單格 ' + side.toFixed(2) + 'px，32 格均可操作')
@@ -189,12 +211,12 @@ async function inspect(page,size,label,insets = [0,0,0,0]) {
 
 async function cutouts(page) {
   const main = page.locator('main.match')
-  for (const notch of [[47,0,0,21],[0,47,0,21]]) {
+  for (const notch of [[47,0,0,21],[0,47,0,21],[0,0,12,21]]) {
     await main.evaluate((el,values)=>{
       const names = ['--sl','--sr','--st','--sb']
       names.forEach((name,i)=>el.style.setProperty(name,values[i]+'px'))
     },notch)
-    await inspect(page,[844,390],notch[0] ? 'left-cutout' : 'right-cutout',notch)
+    await inspect(page,[844,390],notch[0] ? 'left-cutout' : notch[1] ? 'right-cutout' : 'top-cutout',notch)
   }
   await main.evaluate(el=>{
     for (const name of ['--sl','--sr','--st','--sb']) el.style.removeProperty(name)
@@ -233,7 +255,7 @@ async function fullscreenDenied(page) {
 async function autoFullscreen() {
   // 720p layouts at high device pixel ratios.
   for (const [optOut,size,dpr] of [[true,[512,288],2.5],[false,[427,240],3]]) {
-    const page = await openPage([640,360],true,true,dpr)
+    const page = await openPage([640,360],{mobile:true,dpr})
     if (optOut) {
       await button(page,'對局設定').tap()
       const toggle = page.getByRole('switch',{name:'手機自動全螢幕'})
@@ -253,6 +275,8 @@ async function autoFullscreen() {
       }
     })
     await button(page,'電腦對戰').tap()
+    await resize(page,size)
+    await chooseLevel(page,true)
     await rollFirst(page,true)
     await inspect(page,size,'compact')
     await square(page,0).tap()
@@ -287,9 +311,27 @@ async function rollFirst(page,mobile) {
   await myTurn(page)
 }
 
+async function chooseLevel(page,mobile) {
+  const picker = page.locator('main .difficulty-picker')
+  const options = picker.getByRole('button')
+  await picker.waitFor()
+  assert.equal(await options.count(),3)
+  const selected = picker.locator('[aria-pressed=true]')
+  await selected.filter({hasText:'中階'}).waitFor()
+  for (const name of ['高階','中階','初階']) {
+    const option = button(picker,name)
+    await reachable(option)
+    if (mobile) await option.tap()
+    else await option.click()
+    await selected.filter({hasText:name}).waitFor()
+    assert.equal(await picker.locator('[aria-pressed=false]').count(),2)
+  }
+  await waitForSave(page,s=>s.current.level === 'easy' && s.current.opening && !s.current.dice.rolls[0])
+}
+
 async function solo(variant,mobile) {
   const seals = variant === 'seals'
-  const page = await openPage(mobile ? portrait : desktop,mobile,!mobile || seals,seals ? 3 : 2)
+  const page = await openPage(mobile ? portrait : desktop,{mobile,fullscreen:!mobile || seals,dpr:seals ? 3 : 2})
   const main = page.locator('main')
   const play = button(page.locator('.cover'),'電腦對戰')
   if (mobile) {
@@ -315,15 +357,24 @@ async function solo(variant,mobile) {
   const initial = await waitForSave(page,s=>s.current.match.game.variant === variant)
   assert.equal(initial.current.opening,true)
   assert.deepEqual(initial.current.dice.rolls,[null,null])
-  if (mobile) {
-    await resize(page,landscapes[0])
-    await shot(page,variant + '-opening')
-  }
+  if (mobile) await resize(page,landscapes[0])
+  await chooseLevel(page,mobile)
+  await shot(page,variant + '-opening-' + (mobile ? 'phone' : 'desktop'))
+  const opening = await main.locator('.grid').boundingBox()
   await rollFirst(page,mobile)
+  assert.deepEqual(await main.locator('.grid').boundingBox(),opening,'擲骰結束時棋盤不應跳動')
+  assert.equal(await main.locator('.difficulty-picker').count(),0)
+  await main.locator('.player .level').filter({hasText:'初階'}).waitFor()
   assert.equal(await main.locator('.spell:visible').count(),seals ? 3 : 0)
   assert.equal(await main.locator('.seal-routes button:visible').count(),seals ? 2 : 0)
   if (!mobile) {
-    await inspect(page,desktop,variant)
+    for (const size of [desktop,[1920,1080],[1600,600]]) {
+      await inspect(page,size,variant)
+      await reachable(button(page,'更多'))
+      assert.equal(await button(page,'全螢幕').count(),0)
+    }
+    await button(page,'更多').click()
+    await reachable(button(page.getByRole('dialog'),'對局設定'))
     await page.close()
     return
   }
@@ -366,7 +417,7 @@ async function solo(variant,mobile) {
 // A browser reporting the full physical size as its layout viewport still
 // needs the mobile rails, including the active player's portrait ring.
 async function nativePhone() {
-  const page = await openPage([720,1280],true,false,1)
+  const page = await openPage([720,1280],{mobile:true,fullscreen:false,dpr:1})
   await rotateBack(page,[720,1280])
   await button(page,'電腦對戰').tap()
   await rollFirst(page,true)
@@ -374,8 +425,22 @@ async function nativePhone() {
   await page.close()
 }
 
+async function tabletLayout() {
+  // A coarse pointer on a tablet must not trigger phone-only orientation or fullscreen controls.
+  const page = await openPage(tablet,{touch:true})
+  await button(page,'電腦對戰').tap()
+  await chooseLevel(page,true)
+  await rollFirst(page,true)
+  for (const size of [tablet,tablet.toReversed()]) {
+    await inspect(page,size,'tablet')
+    await reachable(button(page,'更多'))
+    assert.equal(await button(page,'全螢幕').count(),0)
+  }
+  await page.close()
+}
+
 async function online() {
-  const pages = await Promise.all(landscapes.slice(0,2).map(size=>openPage(size,true)))
+  const pages = await Promise.all(landscapes.slice(0,2).map(size=>openPage(size,{mobile:true})))
   const plays = new Map(pages.map(page=>[page,[]]))
   await Promise.all(pages.map(async page=>{
     page.on('websocket',socket=>socket.on('framesent',({payload})=>{
@@ -386,6 +451,9 @@ async function online() {
     await page.waitForFunction(()=>!!document.fullscreenElement)
     await button(page,'快速配對').tap()
     await page.locator('.network').waitFor({state:'attached'})
+    await reachable(button(page,'開始擲骰'))
+    assert.equal(await page.locator('.difficulty-picker,.level').count(),0,'線上擲骰不應顯示難度')
+    await reachable(button(page,'更多'))
   }))
   for (let roll = '開始擲骰'; ; roll = '重新擲骰') {
     await Promise.all(pages.map(page=>button(page,roll).tap()))
@@ -463,6 +531,7 @@ try {
   }
   await autoFullscreen()
   await nativePhone()
+  await tabletLayout()
   await online()
   assert.deepEqual(errors,[])
 } finally {

@@ -61,7 +61,7 @@
   border-color: var(--aqua);
   box-shadow: 0 0 10px #58e6cd52, inset 0 0 8px #85edcd26;
 }
-.table > .seal-routes + .bottom { margin-top: clamp(8px, 1.15cqw, 14px) }
+
 
 /* The next seal is hollow. A legal move keeps its own solid target on top. */
 .route-current .seal-frame {
@@ -90,14 +90,3 @@
   z-index: 1;
 }
 .route-next .target { z-index: 2 }
-
-/* Keep space for the controls and, online, the clock and chat. */
-@media (min-width: 731px) and (min-height: 541px) and (min-aspect-ratio: 1/1) {
-  .app .table:has(> .seal-routes) { max-width: max(600px, 99svh) }
-  .app:has(.network) .table:has(> .seal-routes) { max-width: max(600px, 94svh) }
-}
-@media (min-width: 731px) and (min-height: 541px) and (max-height: 740px) {
-  .table > .seal-routes { margin-top: 8px }
-  .table:has(> .seal-routes) + .network { margin-top: 6px }
-  .table:has(> .seal-routes) ~ .goal { margin-top: 6px }
-}

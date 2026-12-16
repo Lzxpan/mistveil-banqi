@@ -56,7 +56,6 @@
   background:#010e13b8; filter:blur(.6cqw);
 }
 .die-hop,.die-cube { width:100%; height:100%; transform-style:preserve-3d }
-.die-cube { transform:rotateX(var(--rx)) rotateY(var(--ry)) }
 .ready .die-hop { transform:rotateZ(var(--lean)) rotateX(-16deg) rotateY(calc(var(--side) * 19deg)) }
 .ready .die::before { transform:translateY(12%) rotate(var(--lean)) }
 .die-face {
@@ -79,12 +78,19 @@
 .f4 i { background:#b83d28 }
 .jade .die-face i { background:#ffebb8; box-shadow:inset 0 .17cqw .21cqw #a77b43,0 .15cqw .1cqw #041d22 }
 .jade .f1 i { background:#fed381 }
-.f1 { transform:translateZ(calc(var(--size) / 2)) }
-.f2 { transform:rotateX(90deg) translateZ(calc(var(--size) / 2)) }
-.f3 { transform:rotateY(90deg) translateZ(calc(var(--size) / 2)) }
-.f4 { transform:rotateY(-90deg) translateZ(calc(var(--size) / 2)) }
-.f5 { transform:rotateX(-90deg) translateZ(calc(var(--size) / 2)) }
-.f6 { transform:rotateY(180deg) translateZ(calc(var(--size) / 2)) }
+/* Orient each face before the tumble. A compositor that flattens nested
+   3D transforms still paints the correct pips above the other five faces. */
+.f1 { --face:rotateY(0deg) }
+.f2 { --face:rotateX(90deg) }
+.f3 { --face:rotateY(90deg) }
+.f4 { --face:rotateY(-90deg) }
+.f5 { --face:rotateX(-90deg) }
+.f6 { --face:rotateY(180deg) }
+.die-face {
+  transform:rotateX(var(--rx)) rotateY(var(--ry)) var(--face) translateZ(calc(var(--size) / 2));
+}
+.die-face.upper { z-index:1 }
+.die-face.upper::before { display:none }
 .rolling .die-hop,.rolling .die-cube,.rolling .die::before {
   animation:dice-tumble 1100ms calc(var(--lag) + var(--elapsed)) cubic-bezier(.15,.53,.25,1) both;
 }
@@ -94,13 +100,12 @@
 .leads .dice-count { text-shadow:0 0 1em #fed4878f }
 .dice-summary { display:flex; gap:5px 16px; align-items:center; justify-content:center; flex-wrap:wrap; margin-bottom:18px; color:#d8e9e5; font-size:14px }
 .dice-summary b { display:flex; align-items:center; gap:.5em; color:var(--gold) }
-.actions .chat-control { margin:0; width:auto; min-height:0 }
 @keyframes dice-tumble {
-  0% { transform:rotateX(calc(var(--rx) - 720deg)) rotateY(calc(var(--ry) + var(--side)*720deg)) rotateZ(-33deg) }
-  48% { transform:rotateX(calc(var(--rx) - 124deg)) rotateY(calc(var(--ry) + var(--side)*138deg)) rotateZ(16deg) }
-  76% { transform:rotateX(calc(var(--rx) + 14deg)) rotateY(calc(var(--ry) - var(--side)*10deg)) rotateZ(-4deg) }
-  91% { transform:rotateX(calc(var(--rx) - 4deg)) rotateY(calc(var(--ry) + var(--side)*3deg)) }
-  100% { transform:rotateX(var(--rx)) rotateY(var(--ry)) rotateZ(0deg) }
+  0% { transform:rotateX(-720deg) rotateY(calc(var(--side)*720deg)) rotateZ(-33deg) }
+  48% { transform:rotateX(-124deg) rotateY(calc(var(--side)*138deg)) rotateZ(16deg) }
+  76% { transform:rotateX(14deg) rotateY(calc(var(--side)*-10deg)) rotateZ(-4deg) }
+  91% { transform:rotateX(-4deg) rotateY(calc(var(--side)*3deg)) }
+  100% { transform:rotateX(0deg) rotateY(0deg) rotateZ(0deg) }
 }
 @keyframes dice-bounce {
   0% { transform:translate(calc(var(--side)*-40%),-64%) scale(.87); animation-timing-function:ease-in }

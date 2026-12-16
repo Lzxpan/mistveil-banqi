@@ -42,11 +42,11 @@ export function DiceSummary({ dice, seat }: { dice: DiceState | null, seat: Seat
 }
 
 type Props = {
-  dice: DiceState, seat: Seat, online: boolean, motion: boolean, blocked: boolean, offset: number,
+  dice: DiceState, seat: Seat, online: boolean, motion: boolean, blocked: boolean, disabled: boolean, offset: number,
   roll: (attempt: number) => void,
 }
 
-export function DiceStage({ dice, seat, online, motion, blocked, offset, roll }: Props) {
+export function DiceStage({ dice, seat, online, motion, blocked, disabled, offset, roll }: Props) {
   const rival = opposite(seat)
   const mine = dice.rolls[seat], theirs = dice.rolls[rival]
   const [skipThrough, skip] = useState(-1)
@@ -120,11 +120,11 @@ export function DiceStage({ dice, seat, online, motion, blocked, offset, roll }:
 
   return <section className="dice-stage" aria-label="擲骰決定先手">
     <div className="dice-duel">
-      {side(seat)}<div className="dice-divider" aria-hidden="true"><Swords/></div>{side(rival)}
+      {side(rival)}<div className="dice-divider" aria-hidden="true"><Swords/></div>{side(seat)}
     </div>
     <div className="dice-action">
       {blocked ? <p role="status">等待重新連線…</p> :
-        canRoll ? <button className="primary" onClick={() => roll(dice.attempt + Number(canRetry))}>
+        canRoll ? <button className="primary" disabled={disabled} onClick={() => roll(dice.attempt + Number(canRetry))}>
           {reroll ? <><RotateCcw/>重新擲骰</> : <><Dices/>開始擲骰</>}</button> :
         spinning ? <button className="secondary" onClick={() => skip(lastAt + delay)}>略過動畫</button> :
         <p role="status">{!theirs ? '等待對手擲骰…' : tie ? '同點，雙方重擲' : winner === seat ? '你先手' : online ? '對手先手' : '玄機子先手'}</p>}

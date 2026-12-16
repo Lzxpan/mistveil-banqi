@@ -10,8 +10,12 @@
     radial-gradient(ellipse 54% 76% at 50% 55%,#05262aeb 43%,#05383d22),
     var(--painting) center/cover, #123c3e;
 }
-header h1 button { gap:6px }
-.tools .icon span { display:none }
+@media (max-aspect-ratio:6/5) {
+  .landscape {
+    background:linear-gradient(#052327d9 24%,#082f32b8 50%,#0b313446 72%,#011a24ba),
+      var(--painting) center/cover, #123c3e;
+  }
+}
 .wood::before { border-color:#edb96d }
 .dice-stage { background:radial-gradient(ellipse at 50% 40%,#07202ad9,#032427b8 62%,#031e22e3) }
 .cover {

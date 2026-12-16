@@ -6,7 +6,7 @@ import { existsSync } from 'node:fs'
 import { chromium } from 'playwright-core'
 import { applyAction, createMatch } from '../src/game/rules.ts'
 import { readSave, waitForSave } from './progress.mjs'
-import { action, button, click, enter, reloadBoard } from './navigation.mjs'
+import { action, button, click, more, enter, reloadBoard } from './navigation.mjs'
 
 const port = process.env.TEST_PORT || 3523
 const root = 'http://127.0.0.1:' + port
@@ -147,7 +147,7 @@ async function classicSolo(page) {
   await myTurn(page)
   await classicBoard(board)
   assert.deepEqual((await readSave(page)).current,played.current)
-  await action(page,'悔棋')
+  await click(page,'悔棋')
   const undo = await waitForSave(page,s=>!s.current.match.game.history.length)
   assert.deepEqual(undo.current.match,opening.match)
 
@@ -171,7 +171,7 @@ async function classicSolo(page) {
   assert.equal(await modal.getByRole('slider').inputValue(),'15')
   await snapshot(page,'classic-history',phone)
   await click(page,'關閉')
-  await action(page,'對局結果')
+  await click(page,'對局結果')
   await click(page,'再戰一局')
   await button(page,'開始擲骰').waitFor()
   assert.equal((await readSave(page)).current.match.game.variant,'classic')
@@ -198,6 +198,47 @@ async function classicSolo(page) {
   console.log('✔ 經典暗棋電腦回合、重整、悔棋、三次重複和棋、獨立戰績、棋譜及切回奪印')
 }
 
+async function checkLossTray(page) {
+  const {width,height} = page.viewportSize()
+  const wood = await page.locator('main .wood').boundingBox()
+  const tray = page.locator('main .loss-tray')
+  const bounds = await tray.boundingBox()
+  assert.ok(bounds.y >= wood.y + wood.height - 1,'損子區應在棋盤下方')
+  assert.ok(bounds.x >= 0 && bounds.x + bounds.width <= width && bounds.y + bounds.height <= height,
+    '雙方損子區須完整可見')
+  const mid = wood.x + wood.width / 2
+  for (const self of [false,true]) {
+    const side = tray.locator(self ? '.losses.self' : '.losses:not(.self)')
+    const box = await side.boundingBox()
+    assert.ok(self ? box.x >= mid - 1 : box.x + box.width <= mid + 1,'損子左右對應各自名牌')
+    const rectangles = selector => side.locator(selector + ':visible').evaluateAll(
+      els=>els.map(el=>el.getBoundingClientRect().toJSON()))
+    const slots = await rectangles('.lost-slots > span')
+    const pieces = await rectangles('.lost-stone')
+    assert.equal(slots.length,16)
+    assert.equal(pieces.length,self ? 1 : 16)
+    slots.forEach((rect,i)=>{
+      assert.ok(rect.left >= box.x - 1 && rect.right <= box.x + box.width + 1 &&
+        rect.top >= box.y - 1 && rect.bottom <= box.y + box.height + 1,'損子格不可超出所屬區域')
+      if (pieces[i]) {
+        const piece = pieces[i]
+        assert.ok(piece.left >= rect.left - 1 && piece.right <= rect.right + 1 &&
+          piece.top >= rect.top - 1 && piece.bottom <= rect.bottom + 1,'損子應位於對應格內')
+      }
+      if (i%8) {
+        const previous = slots[i-1]
+        assert.ok(previous.right <= rect.left + 1 && Math.abs(previous.top - rect.top) < 1,
+          '同排損子按順序由左至右排列')
+      }
+      if (i>=8) {
+        const above = slots[i-8]
+        assert.ok(above.bottom <= rect.top + 1 && Math.abs(above.left - rect.left) < 1,
+          '第九顆起另排一行並對齊上排')
+      }
+    })
+  }
+}
+
 // The red guard walks both top rows capturing all non-kings. The black
 // king then takes the guard, and a red pawn can take the final king.
 async function captureOrder() {
@@ -216,14 +257,14 @@ async function captureOrder() {
     flip(16),flip(17),move(16,8),move(17,16),flip(18),
   ])
   await loadPosition(page,state)
-  const rival = page.locator('main .player:not(.self) .losses .lost-stone')
-  const own = page.locator('main .player.self .losses .lost-stone')
+  const rival = page.locator('main .loss-tray .losses:not(.self) .lost-stone')
+  const own = page.locator('main .loss-tray .losses.self .lost-stone')
   const expected = '卒車卒士馬卒象砲砲士卒象卒馬車'
   assert.deepEqual(await rival.allTextContents(),[...expected])
   assert.deepEqual(await own.allTextContents(),['仕'])
-  await action(page,'悔棋')
+  await click(page,'悔棋')
   await waitForSave(page,s=>s.current.match.game.history.length === 34)
-  await action(page,'悔棋')
+  await click(page,'悔棋')
   await waitForSave(page,s=>s.current.match.game.history.length === 32)
   assert.deepEqual(await own.allTextContents(),[],'悔棋恢復損子')
   await loadPosition(page,state)
@@ -235,15 +276,9 @@ async function captureOrder() {
   assert.deepEqual(await own.allTextContents(),['仕'])
   await page.getByRole('group',{name:/對手被吃掉 16 枚/}).waitFor()
   await page.getByRole('group',{name:/我方被吃掉 1 枚/}).waitFor()
-  for (const viewport of [phone,{width:568,height:320}]) {
+  for (const viewport of [desktop,{width:1366,height:768},phone,{width:568,height:320}]) {
     await snapshot(page,'losses-' + viewport.width,viewport,false)
-    const visible = await rival.evaluateAll(nodes=>nodes.filter(el=>{
-      const r=el.getBoundingClientRect()
-      return r.width>0 && r.height>0 && r.left>=0 && r.top>=0 &&
-        r.right<=innerWidth && r.bottom<=innerHeight &&
-        r.right<=document.querySelector('main .grid').getBoundingClientRect().left
-    }).length)
-    assert.equal(visible,16,'16 顆被吃棋子都應顯示在棋盤左側')
+    await checkLossTray(page)
   }
   await action(page,'棋譜')
   const black = page.locator('dialog .captured .black')
@@ -356,7 +391,7 @@ async function audioSettings() {
   const effects = page.getByRole('slider',{name:'音效音量'})
   const volume = page.getByRole('slider',{name:'配樂音量'})
   await action(page,'關閉配樂')
-  await button(page,'開啟配樂').waitFor()
+  await button(await more(page),'開啟配樂').waitFor()
   await action(page,'對局設定')
   assert.equal(await track.inputValue(),'bamboo')
   assert.equal(await music.getAttribute('aria-checked'),'false')
@@ -380,7 +415,7 @@ async function audioSettings() {
   assert.equal(await music.getAttribute('aria-checked'),'false')
   await reloadBoard(page)
   await action(page,'開啟配樂')
-  await button(page,'關閉配樂').waitFor()
+  await button(await more(page),'關閉配樂').waitFor()
   await page.close()
   console.log('✔ 配樂切換、個別音量及重整後的設定')
 }
@@ -391,6 +426,7 @@ async function paired(page) {
   await page.locator('.cover').waitFor({state:'hidden'})
   await button(page,'開始擲骰').waitFor()
   assert.equal(rooms.get(page).round,1)
+  assert.equal(await page.locator('.difficulty-picker,.tier,.queued').count(),0)
 }
 
 async function startOnline(a,b) {
