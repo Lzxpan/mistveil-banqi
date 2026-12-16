@@ -1,3 +1,4 @@
+import { addPartial } from './audio/partial.ts'
 import { ensemble, scores, type Track } from './music.ts'
 export { tracks, type Track } from './music.ts'
 
@@ -21,22 +22,18 @@ function render(ctx: AudioContext, voice: Voice) {
   const buffer = ctx.createBuffer(1, Math.ceil(rate * duration), rate)
   const data = buffer.getChannelData(0)
   for (const [hz, amplitude, decay] of partials[voice]) {
-    let gain = amplitude
-    const damp = Math.exp(-6.91 / (rate * decay))
-    const step = Math.PI * 2 * hz / rate
-    for (let i = 0; i < data.length && gain > .0001; i++, gain *= damp) {
-      data[i] += gain * Math.sin(step * i)
-    }
+    addPartial(data, Math.PI * 2 * hz / rate, amplitude, Math.exp(-6.91 / (rate * decay)), .0001)
   }
 
   let noise = 0
   const attack = { wood: .0009, jade: .0006, bell: .006, bowl: .008, wind: .08 }[voice]
-  const grain = { wood: .45, jade: .29, bell: .015, bowl: .016, wind: 0 }[voice]
-  for (let i = 0; i < data.length; i++) {
+  let grain = { wood: .45, jade: .29, bell: .015, bowl: .016, wind: 0 }[voice]
+  const fade = Math.exp(-170 / rate)
+  for (let i = 0; i < data.length; i++, grain *= fade) {
     const t = i / rate
     noise += (Math.random() * 2 - 1 - noise) * (voice === 'wind' ? .037 + .22 * t : .48)
     if (voice === 'wind') data[i] = noise * Math.sin(Math.PI * t / duration) ** 2
-    else data[i] = (data[i] + noise * grain * Math.exp(-170 * t)) * Math.min(1, t / attack)
+    else data[i] = (data[i] + noise * grain) * Math.min(1, t / attack)
   }
   return buffer
 }

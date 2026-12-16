@@ -5,6 +5,7 @@ import { once } from 'node:events'
 import { existsSync } from 'node:fs'
 import { chromium } from 'playwright-core'
 import { action, click, enter, turnLandscape } from './navigation.mjs'
+import { fixture } from './touch-fixture.mjs'
 
 const port = process.env.TEST_PORT || '3532'
 const root = process.env.URL || 'http://127.0.0.1:' + port
@@ -13,7 +14,7 @@ const server = !process.env.URL && spawn(process.execPath, ['server/index.ts'], 
 const errors = []
 let browser
 
-async function start(disabled = false) {
+async function start(disabled = false, practice) {
   const page = await browser.newPage({viewport:{ width:844, height:390 }, hasTouch:true, isMobile:true})
   page.setDefaultTimeout(15000)
   page.on('pageerror', e=>errors.push(e.message))
@@ -28,7 +29,14 @@ async function start(disabled = false) {
     } else {
       const gl = WebGL2RenderingContext.prototype
       const draw = gl.drawElementsInstanced
+      const scissor = gl.scissor
       window.jadeDrawSizes = []
+      window.jadeAreas = []
+      let area = 32
+      gl.scissor = function(x,y,w,h) {
+        area = 32*w*h/(this.drawingBufferWidth*this.drawingBufferHeight)
+        return scissor.call(this,x,y,w,h)
+      }
       window.resources = [0,0]
       for (const [i,key] of ['createTexture','createProgram'].entries()) {
         const allocate = gl[key]
@@ -39,13 +47,23 @@ async function start(disabled = false) {
       }
       gl.drawElementsInstanced = function(...args) {
         // The shadow pass uses a six-index plane. Count only lathed counters.
-        if (args[1] > 100) window.jadeDrawSizes.push(args[4])
+        if (args[1] > 100) {
+          window.jadeDrawSizes.push(args[4])
+          window.jadeAreas.push(area)
+        }
         return draw.apply(this,args)
       }
     }
   }, disabled)
+  if (practice) {
+    await page.addInitScript(game=>{
+      sessionStorage.setItem('mist-entered','1')
+      sessionStorage.setItem('mist-practice-v2',JSON.stringify(game))
+      localStorage.setItem('mist-appearance-v1',JSON.stringify({pieces:'snow'}))
+    }, practice)
+  }
   await page.goto(root)
-  await enter(page)
+  if (!practice) await enter(page)
   return page
 }
 
@@ -73,6 +91,15 @@ async function visible(page, quality, finish = 'jade') {
   }
 }
 
+async function setFinish(page, pieces) {
+  await page.evaluate(pieces=>{
+    const key = 'mist-appearance-v1'
+    localStorage.setItem(key,JSON.stringify({pieces}))
+    window.dispatchEvent(new StorageEvent('storage',{key}))
+  },pieces)
+  await page.locator('main .jade-layer[data-finish="'+pieces+'"]').waitFor()
+}
+
 // Switch pieces as another tab saving the same profile would. Confirm changes
 // in actual pixels on a stationary board, not just data attributes and classes.
 async function finishTest(page) {
@@ -80,12 +107,7 @@ async function finishTest(page) {
   const baseline = await page.evaluate(()=>window.resources)
   const signatures = new Set()
   for (const pieces of ['jade','neon','forest','sky','sea','sand','snow']) {
-    await page.evaluate(pieces=>{
-      const key = 'mist-appearance-v1'
-      localStorage.setItem(key,JSON.stringify({pieces}))
-      window.dispatchEvent(new StorageEvent('storage',{key}))
-    },pieces)
-    await page.locator('main .jade-layer[data-finish="'+pieces+'"]').waitFor()
+    await setFinish(page,pieces)
     const sample = await canvas.evaluate(c=>{
       if (!c.isConnected) throw Error('Replacing the theme remounted the WebGL canvas')
       const gl = c.getContext('webgl2')
@@ -108,6 +130,37 @@ async function finishTest(page) {
     assert.ok(sources.every(url=>url.includes('/'+pieces+'-render-')))
   }
   assert.deepEqual(await page.evaluate(()=>window.resources),baseline,'切換造型不重編著色器、不額外配置紋理')
+}
+
+async function compareRedraw(page) {
+  // Changing the finish invalidates the entire scene without changing a move.
+  const capture = () => page.locator('main .jade-layer').evaluate(c=>{
+    const gl = c.getContext('webgl2')
+    const bytes = new Uint8Array(c.width*c.height*4)
+    gl.readPixels(0,0,c.width,c.height,gl.RGBA,gl.UNSIGNED_BYTE,bytes)
+    return bytes.reduce((a,b)=>Math.imul(a^b,16777619),2166136261)
+  })
+  const partial = await capture()
+  await setFinish(page,'jade')
+  await setFinish(page,'snow')
+  assert.equal(await capture(),partial,'局部繪製後的棋子、陰影與透明區域須與整盤重畫一致')
+}
+
+async function exchangeTest() {
+  const p = await start(false,fixture())
+  await visible(p,'high')
+  await p.locator('main .spell.swap').tap()
+  await p.locator('main .square[data-at="1"]').tap()
+  await p.locator('main .square[data-at="1"][aria-pressed="true"]').waitFor()
+  await p.waitForTimeout(350)
+  await compareRedraw(p)
+  await p.locator('main .square[data-at="31"]').tap()
+  await p.waitForFunction(()=>JSON.parse(sessionStorage.getItem('mist-practice-v2')).match.game.history
+    .some(({action})=>action.skill==='swap' && action.from===1 && action.to===31))
+  await p.locator('.turn').filter({hasText:'你的回合'}).waitFor()
+  await p.waitForTimeout(950)
+  await compareRedraw(p)
+  await p.close()
 }
 
 try {
@@ -139,15 +192,19 @@ try {
   await p.waitForTimeout(650)
   const draws = () => p.evaluate(()=>window.jadeDrawSizes.length)
   const before = await draws()
-  await p.locator('main .square:not(.open)').first().tap()
+  // An interior flip has eight occupied neighbours, including any CPU opener.
+  await p.locator('main .square:not(.open):is([data-at="11"],[data-at="12"],[data-at="19"],[data-at="20"])').first().tap()
   await p.waitForFunction(before=>window.jadeDrawSizes.length > before+1,before)
-  assert.ok(await p.evaluate(before=>window.jadeDrawSizes.slice(before).some(n=>n>0 && n<32),before),
-    '翻面時只重繪受影響的棋子')
+  const [instances,area] = await p.evaluate(i=>[window.jadeDrawSizes[i],window.jadeAreas[i]],before)
+  console.log('中央翻面首幀 ·',instances,'顆棋身 ·',area.toFixed(3),'格重繪面積')
+  assert.ok(instances > 0 && instances <= 5,'中央翻面時不可重繪對角鄰棋，實際繪製 ' + instances + ' 顆')
+  assert.ok(area > 0 && area < 1.6,'翻面首幀重繪範圍過大，實際為 ' + area + ' 格')
   await p.locator('.turn').filter({hasText:'你的回合'}).waitFor()
   await p.waitForTimeout(950)
   const idle = await draws()
   await p.waitForTimeout(280)
   assert.equal(await draws(), idle, '閒置棋盤不重繪')
+  await compareRedraw(p)
   const state = () => squares.evaluateAll(items=>items.map(el=>el.ariaLabel))
   const after = await state()
   const layer = await p.locator('.jade-layer').elementHandle()
@@ -165,13 +222,14 @@ try {
   assert.equal(await p.locator('main .grid').evaluate(grid=>grid.getAnimations({subtree:true}).length),0,
     '減少動態模式保留操作，不旋轉棋子或播放粒子')
   await p.close()
+  await exchangeTest()
   const unsupported = await start(true)
   await visible(unsupported,'low')
   await click(unsupported,'開始擲骰')
   await unsupported.locator('.rolling').first().waitFor()
   await unsupported.close()
   assert.deepEqual(errors,[])
-  console.log('✔ 七款棋子共用 3D 資源、翻面、手機 32 格操作、旋轉、切換畫質、減少動態與 WebGL 中斷後保留造型')
+  console.log('✔ 七款棋子共用 3D 資源、翻面裁剪、選棋與移形像素、手機 32 格操作、旋轉、切換畫質、減少動態與 WebGL 中斷後保留造型')
 } finally {
   await browser?.close()
   if (server) server.kill()

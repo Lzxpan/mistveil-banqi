@@ -29,7 +29,8 @@ function sceneFor(canvas: HTMLCanvasElement, gl: WebGL2RenderingContext, atlas: 
   const camera = new OrthographicCamera(-WIDTH/2, WIDTH/2, HEIGHT/2, -HEIGHT/2, .1, 12)
   camera.position.z = 8
   const stones = new InstancedMesh(stoneGeometry(high, software && !high), jadeMaterial(atlas, high), WIDTH * HEIGHT)
-  const shadows = new InstancedMesh(new PlaneGeometry(1.05, 1.05), new ShaderMaterial({
+  const shadowRadius = .525
+  const shadows = new InstancedMesh(new PlaneGeometry(2 * shadowRadius, 2 * shadowRadius), new ShaderMaterial({
     transparent: true, depthWrite: false,
     vertexShader: `
       varying vec2 coord;
@@ -54,10 +55,15 @@ function sceneFor(canvas: HTMLCanvasElement, gl: WebGL2RenderingContext, atlas: 
   // Keep each square's transforms across frames. The two draw calls below
   // compact only the instances overlapping the part of the canvas we clear.
   const poses = Array.from({ length: WIDTH * HEIGHT }, () => ({
-    x: 0, y: 0, id: -1, active: false, picked: false, changed: false,
+    stoneRadius: 0, shadowRadius: 0, id: -1, active: false, picked: false, changed: false,
     stone: new Matrix4(), shadow: new Matrix4(), face: new Color(), shade: new Color(),
   }))
-  const slots = new Int8Array(poses.length).fill(-1)
+  type Pose = typeof poses[number]
+  // A neighbouring shadow can touch the scissor without its much denser mesh.
+  const stoneSlots = new Int8Array(poses.length).fill(-1)
+  const shadowSlots = new Int8Array(poses.length).fill(-1)
+  stones.geometry.computeBoundingSphere()
+  const stoneRadius = stones.geometry.boundingSphere!.radius
   for (const mesh of [stones, shadows]) {
     mesh.setColorAt(0, poses[0].face)
     mesh.instanceMatrix.setUsage(DynamicDrawUsage)
@@ -68,35 +74,28 @@ function sceneFor(canvas: HTMLCanvasElement, gl: WebGL2RenderingContext, atlas: 
   let applied: Finish | undefined
   let width = 0, height = 0
 
-  // One world unit per cell. Include both the previous and current position,
-  // with room for lift, shadow and antialiasing. WebGL's origin is bottom left.
-  const margin = .7
+  // One world unit per cell. The orthographic camera preserves XY distances.
   const areas = Array.from({ length: 2 }, () => ({ left: 0, bottom: 0, right: 0, top: 0 }))
   type Area = typeof areas[number]
-  function overlaps(area: Area, x: number, y: number) {
-    return x + margin >= area.left && x - margin <= area.right &&
-      y + margin >= area.bottom && y - margin <= area.top
+  function overlaps(area: Area, matrix: Matrix4, radius: number) {
+    const x = matrix.elements[12], y = matrix.elements[13]
+    const dx = Math.max(area.left - x, 0, x - area.right)
+    const dy = Math.max(area.bottom - y, 0, y - area.top)
+    return dx * dx + dy * dy <= radius * radius
   }
 
-  function paint(area?: Area) {
-    renderer.setScissorTest(!!area)
-    if (area) {
-      const { left, bottom, right, top } = area
-      const x = Math.floor((left / WIDTH + .5) * width)
-      const y = Math.floor((bottom / HEIGHT + .5) * height)
-      renderer.setScissor(x, y, Math.ceil((right / WIDTH + .5) * width) - x, Math.ceil((top / HEIGHT + .5) * height) - y)
-    }
+  function compact(mesh: InstancedMesh, slots: Int8Array, area?: Area) {
+    const shadow = mesh === shadows
     let count = 0, first = poses.length, end = 0
     for (let at = 0; at < poses.length; at++) {
       const pose = poses[at]
       if (pose.id === -1) continue
-      if (area && !overlaps(area, pose.x, pose.y)) continue
+      const matrix = shadow ? pose.shadow : pose.stone
+      if (area && !overlaps(area, matrix, shadow ? pose.shadowRadius : pose.stoneRadius)) continue
       if (pose.changed || slots[count] !== at) {
         slots[count] = at
-        shadows.setMatrixAt(count, pose.shadow)
-        shadows.setColorAt(count, pose.shade)
-        stones.setMatrixAt(count, pose.stone)
-        stones.setColorAt(count, pose.face)
+        mesh.setMatrixAt(count, matrix)
+        mesh.setColorAt(count, shadow ? pose.shade : pose.face)
         first = Math.min(first, count)
         end = count + 1
       }
@@ -105,16 +104,33 @@ function sceneFor(canvas: HTMLCanvasElement, gl: WebGL2RenderingContext, atlas: 
     // A later, wider redraw may assign this piece back to an old slot.
     // Invalidate unused slots so it cannot regain a stale transform there.
     slots.fill(-1, count)
-    for (const mesh of [stones, shadows]) {
-      mesh.count = count
-      if (end > first) {
-        for (const attr of [mesh.instanceMatrix, mesh.instanceColor!]) {
-          attr.clearUpdateRanges()
-          attr.addUpdateRange(first * attr.itemSize, (end - first) * attr.itemSize)
-          attr.needsUpdate = true
-        }
+    mesh.count = count
+    if (end > first) {
+      for (const attr of [mesh.instanceMatrix, mesh.instanceColor!]) {
+        attr.clearUpdateRanges()
+        attr.addUpdateRange(first * attr.itemSize, (end - first) * attr.itemSize)
+        attr.needsUpdate = true
       }
     }
+  }
+
+  function paint(area?: Area) {
+    renderer.setScissorTest(!!area)
+    if (area) {
+      // Round out to whole pixels before culling neighbours. Otherwise a
+      // fractional edge can erase samples from the next counter's silhouette.
+      const x = Math.floor((area.left / WIDTH + .5) * width)
+      const y = Math.floor((area.bottom / HEIGHT + .5) * height)
+      const right = Math.ceil((area.right / WIDTH + .5) * width)
+      const top = Math.ceil((area.top / HEIGHT + .5) * height)
+      renderer.setScissor(x, y, right - x, top - y)
+      area.left = (x / width - .5) * WIDTH
+      area.bottom = (y / height - .5) * HEIGHT
+      area.right = (right / width - .5) * WIDTH
+      area.top = (top / height - .5) * HEIGHT
+    }
+    compact(shadows, shadowSlots, area)
+    compact(stones, stoneSlots, area)
     renderer.render(scene, camera)
   }
 
@@ -139,22 +155,27 @@ function sceneFor(canvas: HTMLCanvasElement, gl: WebGL2RenderingContext, atlas: 
     // Double reveals and swaps can affect opposite corners. Keep two small
     // paint areas, falling back to a full redraw for a larger state change.
     let count = 0
-    function include(x: number, y: number) {
+    function include(pose: Pose) {
       if (repaint) return
       if (!retained) { repaint = true; return }
+      const s = pose.stone.elements, h = pose.shadow.elements
+      const left = Math.min(s[12] - pose.stoneRadius, h[12] - pose.shadowRadius)
+      const bottom = Math.min(s[13] - pose.stoneRadius, h[13] - pose.shadowRadius)
+      const right = Math.max(s[12] + pose.stoneRadius, h[12] + pose.shadowRadius)
+      const top = Math.max(s[13] + pose.stoneRadius, h[13] + pose.shadowRadius)
       let index = 0
-      while (index < count && !overlaps(areas[index], x, y)) index++
+      while (index < count) {
+        const a = areas[index]
+        if (left <= a.right && right >= a.left && bottom <= a.top && top >= a.bottom) break
+        index++
+      }
       const area = areas[index]
       if (!area) { repaint = true; return }
-      if (index === count) {
-        count++
-        area.left = area.right = x
-        area.top = area.bottom = y
-      }
-      area.left = Math.min(area.left, x - margin)
-      area.bottom = Math.min(area.bottom, y - margin)
-      area.right = Math.max(area.right, x + margin)
-      area.top = Math.max(area.top, y + margin)
+      area.left = index === count ? left : Math.min(area.left, left)
+      area.bottom = index === count ? bottom : Math.min(area.bottom, bottom)
+      area.right = index === count ? right : Math.max(area.right, right)
+      area.top = index === count ? top : Math.max(area.top, top)
+      if (index === count) count++
     }
 
     for (let at = 0; at < poses.length; at++) {
@@ -168,7 +189,7 @@ function sceneFor(canvas: HTMLCanvasElement, gl: WebGL2RenderingContext, atlas: 
       const active = (chosenHere && selectionTime < sheen) || ((flip || swap) && t < 1) || (moving && elapsed < gleamEnd)
       pose.changed = active || pose.active || pose.id !== id || pose.picked !== chosenHere
       if (!pose.changed) continue
-      if (pose.id !== -1) include(pose.x, pose.y)
+      if (pose.id !== -1) include(pose)
       pose.id = id
       pose.picked = chosenHere
       pose.active = active
@@ -202,11 +223,9 @@ function sceneFor(canvas: HTMLCanvasElement, gl: WebGL2RenderingContext, atlas: 
         }
         if (moving && reward && !chosenHere) gleam = clamp((elapsed - duration) / sheen)
       }
-      pose.x = x
-      pose.y = y
-      include(x, y)
       obj.position.set(x + .028, y - .065 - .035 * lift, 0)
       obj.scale.setScalar(1 + .1 * lift)
+      pose.shadowRadius = shadowRadius * obj.scale.x
       obj.rotation.set(0, 0, 0)
       obj.updateMatrix()
       pose.shadow.copy(obj.matrix)
@@ -215,9 +234,11 @@ function sceneFor(canvas: HTMLCanvasElement, gl: WebGL2RenderingContext, atlas: 
       // The same tilt on each piece keeps coordinates square even on phones.
       obj.rotation.set(-.365 + .065 * lift, roll, 0)
       obj.scale.setScalar(1 + .042 * lift)
+      pose.stoneRadius = stoneRadius * obj.scale.x
       obj.updateMatrix()
       pose.stone.copy(obj.matrix)
       pose.face.setRGB(id, chosenHere ? pick : 0, gleam)
+      include(pose)
     }
 
     if (repaint) paint()

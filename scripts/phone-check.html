@@ -1,0 +1,192 @@
+<!doctype html>
+<html lang="zh-Hant-TW">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>霧隱暗棋 · 手機觸控比較</title>
+<link rel="icon" href="/mark.svg">
+<style>
+  body{margin:0;background:#071922;color:#e7fbf3;font:16px/1.55 system-ui}
+  main{max-width:700px;margin:auto;padding:12px max(16px,env(safe-area-inset-left),env(safe-area-inset-right))}
+  h1{margin:0;color:#f9dfa6;font-size:22px}
+  button{background:#94f2d8;color:#042528;font:inherit;border:0;border-radius:8px;padding:10px 20px;margin-right:12px}
+  textarea:not([hidden]){display:block;box-sizing:border-box;width:100%;height:52vh;margin:10px auto;font:15px/1.5 monospace}
+  iframe{position:fixed;inset:0;width:100%;height:100%;border:none;pointer-events:none}
+  output{position:fixed;bottom:max(6px,env(safe-area-inset-bottom));left:50%;transform:translateX(-50%);pointer-events:none;
+    background:#04242af5;color:#fff1bb;border:1px solid #ddcda7;border-radius:10px;padding:6px 14px;font-weight:bold;white-space:nowrap}
+</style>
+<main>
+  <h1>霧隱暗棋 · 手機觸控比較</h1>
+  <p id="intro">請橫拿手機、維持相同瀏覽器高度，單指依底部提示輕點。每次等提示改變再點。共 8 盤、12 次觸控，約半分鐘。兩版均使用自動畫質、相同練習局，關閉音訊及對話。結果只留在本頁，重整即清除。</p>
+  <textarea hidden readonly aria-label="比較結果"></textarea>
+  <button id="start">開始測試</button><button hidden id="copy">複製結果</button>
+  <span role="status"></span>
+</main>
+<output hidden></output>
+<script>
+const { game, builds } = /*DATA*/
+const $ = selector => document.querySelector(selector)
+const panel = $('main'), hint = $('output'), result = $('textarea'), message = $('span')
+const rounds = [...'ABBA'].flatMap(id => [[id, [21]], [id, [1, 9]]])
+const steps = { 21: ['翻 F3 暗子', 380], 1: ['選 B1 紅俥', 220], 9: ['吃 B2 黑車', 450] }
+const buildName = id => id + ' ' + builds[id].version + ' ' + builds[id].src.split('/').pop()
+$('#intro').textContent += ' ' + buildName('A') + ' ／ ' + buildName('B')
+const wait = ms => new Promise(resolve => setTimeout(resolve, ms))
+const viewport = () => innerWidth + '×' + innerHeight + ' DPR ' + devicePixelRatio
+const interrupted = () => new Error('畫面尺寸改變或分頁已切換，請重新開始。')
+
+function memory(values) {
+  const map = new Map(Object.entries(values))
+  return { getItem: k => map.get(k) ?? null, setItem: (k, v) => map.set(k, String(v)), removeItem: k => map.delete(k) }
+}
+
+async function round(id, targets, index, samples, size) {
+  const frame = document.createElement('iframe')
+  const temp = 'phone-check-' + crypto.getRandomValues(new Uint32Array(4)).join('-')
+  const loaded = new Promise(resolve => { frame.onload = resolve })
+  const progress = (index + 1) + '/8 · ' + id + ' · '
+  hint.textContent = progress + '準備中'
+  frame.src = '/' + id
+  document.body.insertBefore(frame, hint)
+  try {
+    await loaded
+    const w = frame.contentWindow, doc = frame.contentDocument
+    Object.defineProperties(w, {
+      sessionStorage: { value: memory({ 'mist-entered': '1', 'mist-practice-v2': JSON.stringify(game) }) },
+      localStorage: { value: memory({ 'mist-preferences': JSON.stringify({
+        quality: 'auto', autoFullscreen: false, dialogue: false, sound: false, music: false, voice: false, voiceConfigured: true
+      }) }) },
+      indexedDB: { value: { open: (_, version) => indexedDB.open(temp, version) } },
+      BroadcastChannel: { value: undefined }
+    })
+    const script = doc.createElement('script')
+    script.type = 'module'
+    script.src = builds[id].src
+    doc.head.append(script)
+    const start = performance.now()
+    while (!doc.querySelector('main .square[data-at="1"][aria-disabled="false"]')) {
+      if (performance.now() - start > 12000) throw new Error('棋盤載入逾時，請確認版本與連線。')
+      await wait(80)
+    }
+    await doc.fonts.ready
+    await wait(1000)
+    for (const at of targets) {
+      if (size !== viewport() || document.hidden) throw interrupted()
+      hint.textContent = progress + steps[at][0]
+      frame.style.pointerEvents = 'auto'
+      const sample = await touch(w, at)
+      samples.push({ id, at, ...sample })
+    }
+  } finally {
+    frame.remove()
+    indexedDB.deleteDatabase(temp)
+  }
+}
+
+// Capture only primary touchscreen contacts. Keep event timestamps, DOM
+// mutation and rAF observations on the frame's own performance clock.
+function touch(w, at) {
+  return new Promise((resolve, reject) => {
+    const doc = w.document, clock = w.performance
+    const button = doc.querySelector('main .square[data-at="' + at + '"]')
+    const controller = new w.AbortController()
+    const listen = (name, fn) => doc.addEventListener(name, fn, { capture: true, passive: true, signal: controller.signal })
+    let pointer, press, released, changed, last, timeout
+    const gaps = []
+    const fail = () => reject(new Error('請依提示單指輕點一次，等下一個提示出現再點。'))
+    const observer = new w.MutationObserver(() => {
+      const updated = at === 1 ? button.getAttribute('aria-pressed') === 'true' :
+        button.getAttribute('aria-disabled') === 'true' && button.classList.contains('latest')
+      if (released != null && updated) {
+        changed = clock.now()
+        observer.disconnect()
+      }
+    })
+    listen('pointercancel', fail)
+    listen('pointerup', event => {
+      if (event.pointerId === pointer) released = clock.now()
+    })
+    listen('pointerdown', event => {
+      if (pointer != null || !event.isTrusted || !event.isPrimary || event.pointerType !== 'touch' ||
+          event.target.closest('.square') !== button) return fail()
+      pointer = event.pointerId
+      const start = event.timeStamp > 1e12 ? event.timeStamp - clock.timeOrigin : event.timeStamp
+      observer.observe(button, { attributes: true, attributeFilter: ['class', 'aria-pressed', 'aria-disabled'] })
+      timeout = w.setTimeout(fail, 3500)
+      function sample(t) {
+        press ??= clock.now() - start
+        if (changed != null) {
+          if (last != null) gaps.push(t - last)
+          last = t
+          if (gaps.length && t >= changed + steps[at][1]) {
+            const quality = doc.querySelector('.jade-layer[data-ready]')?.dataset.quality ?? '預渲染'
+            controller.abort()
+            w.clearTimeout(timeout)
+            return resolve({ press, release: changed - released, gaps, quality })
+          }
+        }
+        w.requestAnimationFrame(sample)
+      }
+      w.requestAnimationFrame(sample)
+    })
+  })
+}
+
+const q = (values, p) => [...values].sort((a, b) => a - b)[Math.ceil(values.length * p) - 1].toFixed(1)
+function report(samples, size) {
+  const lines = [size, navigator.userAgent, buildName('A'), buildName('B'),
+    '單位 ms · 觸碰事件時間至首次 rAF、放開處理至 DOM 變更均列 P50，動畫幀間隔列 P95。']
+  for (const id of ['A', 'B']) {
+    const rows = samples.filter(row => row.id === id)
+    const gaps = rows.flatMap(row => row.gaps)
+    lines.push(id + ' · ' + [...new Set(rows.map(r => r.quality))].join('/') + ' · ' + rows.length + ' 次觸控 · ' +
+      q(rows.map(r => r.press), .5) + ' / ' + q(rows.map(r => r.release), .5) + ' / ' + q(gaps, .95) +
+      ' · 幀間隔 >33 ms ' + gaps.filter(g => g > 33).length + '/' + gaps.length)
+  }
+  lines.push('各次操作依序列觸碰、放開、幀間隔 P95')
+  for (const r of samples) lines.push([r.id, steps[r.at][0], r.press.toFixed(1), r.release.toFixed(1), q(r.gaps, .95), r.quality].join(' · '))
+  return lines.join('\n')
+}
+
+$('#start').onclick = async () => {
+  if (innerWidth < innerHeight) { message.textContent = '請先橫拿手機。'; return }
+  result.hidden = $('#copy').hidden = true
+  panel.hidden = true
+  hint.hidden = false
+  message.textContent = ''
+  const samples = [], size = viewport()
+  let invalid = false
+  const invalidate = () => { invalid = true }
+  document.addEventListener('visibilitychange', invalidate)
+  window.addEventListener('resize', invalidate)
+  try {
+    for (const [i, [id, targets]] of rounds.entries()) {
+      await round(id, targets, i, samples, size)
+      if (invalid || viewport() !== size) throw interrupted()
+    }
+    result.value = report(samples, size)
+    result.hidden = $('#copy').hidden = false
+    $('#intro').textContent = '小樣本僅供同機比較。rAF 代表動畫回呼，無法量到螢幕實際發光時間。取樣可能包含電腦回應。'
+  } catch (err) {
+    message.textContent = err.message
+  } finally {
+    document.removeEventListener('visibilitychange', invalidate)
+    window.removeEventListener('resize', invalidate)
+    panel.hidden = false
+    hint.hidden = true
+    $('#start').textContent = '重新測試'
+  }
+}
+
+$('#copy').onclick = async () => {
+  try {
+    await navigator.clipboard.writeText(result.value)
+    message.textContent = '已複製'
+  } catch {
+    result.focus()
+    result.select()
+    result.setSelectionRange(0, result.value.length)
+    message.textContent = '請長按結果並選擇複製。'
+  }
+}
+</script>
+</html>

@@ -1,3 +1,4 @@
+import { addPartial } from './audio/partial.ts'
 import { scores, type Note, type Part, type Track } from './audio/score.ts'
 export { instruments, scores, tracks, type Track } from './audio/score.ts'
 
@@ -51,9 +52,13 @@ function synth(ctx: BaseAudioContext, part: Part) {
   for (const [ratio, level, decay] of modes) {
     const radial = root * ratio * step
     const damping = decay ? Math.exp(-6.91 / (rate * decay)) : 1
+    if (!vibrato) {
+      addPartial(out, radial, level, damping, .00015)
+      continue
+    }
     let gain = level
     for (let i = 0; i < n && gain > .00015; i++, gain *= damping) {
-      const phase = vibrato ? vibrato / 5 * root * ratio * Math.sin(5 * step * i) : 0
+      const phase = vibrato / 5 * root * ratio * Math.sin(5 * step * i)
       out[i] += gain * Math.sin(radial * i + phase)
     }
   }

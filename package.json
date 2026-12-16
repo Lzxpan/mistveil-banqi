@@ -1,7 +1,7 @@
 {
   "name": "mist-banqi",
   "private": true,
-  "version": "2.0.1",
+  "version": "2.0.2",
   "type": "module",
   "engines": {
     "node": ">=22.18"
@@ -20,6 +20,7 @@
     "test:dialogue": "node tests/dialogue.mjs",
     "test:cast": "node tests/dialogue.mjs --cast",
     "test:jade": "node tests/jade.mjs",
+    "test:touch": "node tests/touch.mjs",
     "test:performance": "node tests/performance.mjs",
     "test:audio": "node tests/audio.mjs",
     "benchmark:strength": "node scripts/strength.mjs",

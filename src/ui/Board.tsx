@@ -5,6 +5,7 @@ import type { Threat } from './Variants.tsx'
 import { playSound } from '../audio.ts'
 import { JadeLayer, type Quality } from './JadeLayer.tsx'
 import { travelTime } from '../game/motion.ts'
+import { useBoardPress } from './useBoardPress.ts'
 import './seals.css'
 
 export type { Quality }
@@ -50,17 +51,8 @@ export function Board({ game, chosen, options = empty, sources = empty, onCell, 
   // Chat, audio and HUD timers can update without reconciling 32 squares.
   const dispatch = useRef(onCell)
   useLayoutEffect(() => { dispatch.current = onCell }, [onCell])
-  // The pressed rim acknowledges contact before the click, IndexedDB write or
-  // network reply. It never moves a counter or exposes a hidden face.
-  const pressed = useRef<{ button: HTMLButtonElement, timer: number } | null>(null)
-  function unpress() {
-    if (!pressed.current) return
-    clearTimeout(pressed.current.timer)
-    delete pressed.current.button.dataset.press
-    pressed.current = null
-  }
-  useEffect(() => unpress, [])
   const disabled = !onCell
+  const press = useBoardPress(!disabled && !rolling, game.history.length)
   useEffect(() => { if (threat) setPreview(null) }, [threat])
   // Replay follows the selected route through time. On the live board a move ends the preview.
   useEffect(() => {
@@ -101,15 +93,18 @@ export function Board({ game, chosen, options = empty, sources = empty, onCell, 
           active && 'chosen', target && 'available', sources.includes(i) && 'source', isPiece(cell) && 'open'].filter(Boolean).join(' ')
         const motion = mini ? '' : swapped ? 'moving' : !mark ? '' : a?.type === 'flip' ? 'flipping' : 'moving'
         const origin = swapped ? to! : from
-        const style = { '--travel': travel + 'ms', '--dx': origin % 8 - i % 8, '--dy': Math.floor(origin / 8) - Math.floor(i / 8) } as CSSProperties
+        // Stationary counters never consume travel variables. Inheriting a
+        // new origin on every token would invalidate the entire board.
+        const style = !motion ? undefined : {
+          '--travel': travel + 'ms',
+          '--dx': motion === 'moving' ? origin % 8 - i % 8 : undefined,
+          '--dy': motion === 'moving' ? Math.floor(origin / 8) - Math.floor(i / 8) : undefined,
+        } as CSSProperties
         return <button type="button" className={classes} key={i} aria-label={position(i) + ' ' + description + (seal ? ' 靈印' : '') + (target ? ' 可選' : '') + (nextSpot ? ' 下一印，尚未生效' : '') + (marker ? ' 對手威脅' + marker : '')}
-          data-at={i} disabled={mini} aria-disabled={disabled} aria-pressed={active} onClick={() => dispatch.current?.(i)}
-          onPointerDown={e => {
-            if (!e.isPrimary || e.button !== 0 || disabled) return
-            unpress()
-            e.currentTarget.dataset.press = 'true'
-            pressed.current = { button: e.currentTarget, timer: window.setTimeout(unpress, 140) }
-          }} onPointerCancel={unpress}
+          data-at={i} disabled={mini} aria-disabled={disabled} aria-pressed={active}
+          onPointerDown={press.down} onPointerMove={press.move} onPointerCancel={press.cancel} onContextMenu={press.cancel}
+          onPointerUp={e => { if (press.release(e)) dispatch.current?.(i) }}
+          onClick={e => { if (press.click(e)) dispatch.current?.(i) }}
           tabIndex={!mini && i === 0 ? 0 : -1} onFocus={e => {
             // Roving focus without a separate React render of all 32 cells on every touch.
             const previous = e.currentTarget.parentElement?.querySelector<HTMLElement>('.square[tabindex="0"]')
@@ -131,6 +126,7 @@ export function Board({ game, chosen, options = empty, sources = empty, onCell, 
           </span>}
           {cell && <span className={'stone ' + motion} key={mark ? game.history.length : 'still'} style={style}>
             {isPiece(cell) ? <span className={'token face ' + cell.side}>{glyph(cell)}</span> : <span className="token back"/>}
+            {active && <span className="sheen" aria-hidden="true"/>}
           </span>}
           {mark && last?.claimed != null && !mini && <span key={'fx' + game.history.length} className="claim">奪印</span>}
           {mark && !mini && (magic || last?.captured || last?.claimed != null) &&

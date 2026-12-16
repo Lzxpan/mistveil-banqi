@@ -28,6 +28,7 @@
   color:#0a222a;
   background-image:var(--piece-black);
 }
+.grid .square { transition:none }
 .grid .square[data-press] {
   outline: max(2px, .42cqw) solid #fff8b1;
   outline-offset: -.56cqw;
@@ -51,18 +52,22 @@
   border-radius: 50%;
   box-shadow: 0 0 0 max(1.5px, .32cqw) #fff8ae, 0 0 .68cqw .38cqw #ffeb69;
 }
-.square.chosen .token::before {
-  content: '';
-  position: absolute;
-  inset: 0;
-  background: linear-gradient(118deg, transparent 43%, #fff6 48%, #fffd 50%, transparent 58%) 100% 50% / 300% 100%;
-  mask-image: radial-gradient(circle closest-side, transparent 74%, black 85%);
-  animation: jade-sheen .185s ease-out both;
+/* Clip a static 3x-wide stripe at the rim. Only its transform and opacity
+   change during the sweep, so the gradient need not be repainted per frame. */
+.stone .sheen {
+  position:absolute; inset:0; border-radius:50%; overflow:hidden;
+  mask-image:radial-gradient(circle closest-side, transparent 74%, black 85%);
+}
+.sheen::before {
+  content:'';
+  position:absolute; inset:0 -200% 0 0;
+  background:linear-gradient(118deg, transparent 43%, #fff6 48%, #fffd 50%, transparent 58%);
+  animation:jade-sheen .185s ease-out both;
 }
 @keyframes jade-sheen {
-  from { background-position: 100% 50%; opacity: 0 }
-  40% { opacity: 1 }
-  to { background-position: 0% 50%; opacity: 0 }
+  from { transform:translateX(-66.66667%); opacity:0 }
+  40% { opacity:1 }
+  to { transform:translateX(0); opacity:0 }
 }
 @media (hover: hover) {
   .square:not(:disabled):not(.chosen):hover .stone {
@@ -99,7 +104,7 @@
   0%, 49.99% { visibility: hidden }
   50%, 100% { visibility: visible }
 }
-.still .square.chosen .token::before { display: none }
+.still .square.chosen .sheen { display: none }
 
 /* Keep 32 native buttons and the original keyboard order. Only swap the
    counters once WebGL has drawn successfully. No timing or layout changes. */
@@ -128,8 +133,8 @@
   .app:not(.at-home) .landscape i:not(:nth-child(3n)) { display:none }
 }
 @media (prefers-reduced-motion: reduce) {
-  .grid .stone, .grid .stone .token, .grid .stone .token::before,
+  .grid .stone, .grid .stone .token, .grid .stone .sheen::before,
   .grid .seal-sign .jewel, .losses .lost-stone.recent { animation:none; transition:none }
-  .grid .square.chosen .token::before, .app .landscape i { display:none }
+  .grid .square.chosen .sheen, .app .landscape i { display:none }
   .stone.flipping::before, .grid .depart, .grid .pulse, .grid .claim { display:none }
 }

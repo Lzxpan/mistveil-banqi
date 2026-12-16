@@ -57,7 +57,7 @@ async function saveWav(track, rate, frames) {
 
 try {
   const sources = new Map()
-  for (const path of ['audio.ts', 'music.ts', 'audio/score.ts']) {
+  for (const path of ['audio.ts', 'music.ts', 'audio/score.ts', 'audio/partial.ts']) {
     const code = readFileSync(new URL('../src/' + path, import.meta.url), 'utf8')
     sources.set('/' + path, ts.transpileModule(code, {
       compilerOptions: { target: ts.ScriptTarget.ES2023, module: ts.ModuleKind.ESNext },

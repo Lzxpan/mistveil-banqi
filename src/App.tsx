@@ -675,7 +675,8 @@ export default function App() {
           </div> : <div className="spells">{skillIds.map(s => {
             const used = game.used[seat].includes(s)
             return <button className={'spell ' + s + (used ? ' spent' : '')} key={s} onClick={() => { master.hide(); toggleSkill(s) }}
-              aria-pressed={s === skill} disabled={used || !myTurn} onPointerEnter={() => setHint(s)} onPointerLeave={() => setHint(null)}>
+              aria-pressed={s === skill} disabled={used || !myTurn} onPointerEnter={e => { if (e.pointerType !== 'touch') setHint(s) }}
+              onPointerLeave={e => { if (e.pointerType !== 'touch') setHint(null) }}>
               <SpellIcon skill={s}/><span><b>{spells[s].title}</b><small>{used ? '已施展' : skill === s ? '點擊取消' : spells[s].sub}</small></span>
             </button>
           })}</div>}

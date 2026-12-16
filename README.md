@@ -1,6 +1,6 @@
 # Mistveil Banqi｜霧隱暗棋
 
-**2.0.1 萬象棋境**　[第五印對照實驗及驗證方式](docs/seal-study/README.md)
+**2.0.2 萬象棋境**　[手機觸控與動畫實測](docs/mobile-performance-2.0.2/README.md) ／ [第五印對照實驗及驗證方式](docs/seal-study/README.md)
 
 七套棋境、十一位電腦棋手。挑戰經典暗棋，或在奪印之戰搶下隨機出現的靈印，先集齊五印就獲勝。兩種玩法都能向電腦提和，也能邀請朋友連線對戰。
 
@@ -98,7 +98,7 @@
 
 ## 開發與驗證
 
-2.0.1 沿用 2.0.0 的 WebSocket 協議 v5。從「對局設定」可複製遊戲版本、玩法、規則版與協議版本。
+2.0.2 沿用 2.0.0 的 WebSocket 協議 v5。從「對局設定」可複製遊戲版本、玩法、規則版與協議版本。
 
 - `npm run standalone:preview` 建置可直接開啟「造型與角色」的單機試玩檔。
 - `npm run test:atelier` 驗證造型與試聽，另可執行 `node tests/atelier.mjs Mistveil-2.0-preview.html` 測試單檔內嵌資源。
@@ -122,6 +122,7 @@
 | `npm run test:variants` | 建置 dist 後，以 Chromium 驗證經典對戰、兩種玩法分流、第五印威脅與舊局第三印威脅、翻印說明及音訊設定。預設使用 3523 埠 |
 | `npm run test:mobile` | 建置 dist 後，用 Chromium 測試手機、平板與桌機版面、棋格尺寸及點按、損子區、全螢幕與雙人連線。預設使用 3527 埠 |
 | `npm run test:first-turn` | 建置 dist 後，驗證四種先手文案、兩秒顯示、點擊穿透、倒數、再戰、同點與續局。預設使用 3534 埠 |
+| `npm run test:touch` | 建置 dist 後，驗證單指放開、拖出取消、多指、補送點擊、鍵盤與吃子。設定 `ENGINE=webkit` 可用 Playwright WebKit 測試 |
 | `npm run test:performance` | 建置 dist 後，量測固定盤面的觸控回饋、動畫幀間隔、閒置繪製與 WebGL 繪製數。可用 `QUALITY=standard npm run test:performance` 指定標準 3D。請單獨執行以免其他測試影響結果 |
 | `npm run test:audio` | 以 Chromium 渲染完整配樂，驗證十聲部合奏、音效、切曲與音量。可用 `AUDIO_DIR=./scratch/music npm run test:audio` 匯出立體聲 WAV |
 | `npm run test:jade` | 建置 dist 後，測試 3D 棋子、翻棋、觸控、畫質切換與 WebGL 中斷後的省電顯示 |
