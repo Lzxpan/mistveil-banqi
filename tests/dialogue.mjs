@@ -4,20 +4,26 @@ import { spawn } from 'node:child_process'
 import { once } from 'node:events'
 import { existsSync } from 'node:fs'
 import { chromium } from 'playwright-core'
+import { people } from '../src/appearance.ts'
+import { cast, voicePath } from '../src/game/cast.ts'
+import { applyAction } from '../src/game/rules.ts'
 import { sayings } from '../src/game/sayings.ts'
+import { freshGame } from '../src/game/storage.ts'
 import { action, button, click, enter, reloadBoard, turnLandscape } from './navigation.mjs'
 
-const port = process.env.TEST_PORT || 3531
+const checkCast = process.argv.includes('--cast')
+const port = process.env.TEST_PORT || (checkCast ? 3642 : 3531)
 const root = process.env.URL || 'http://127.0.0.1:' + port
 const local = url => ['127.0.0.1','localhost','[::1]'].includes(url.hostname)
 assert.ok(local(new URL(root)), '對話測試限本機使用')
 const errors = []
-const files = new Map(Object.entries(sayings).flatMap(([cue,lines])=>
-  lines.map((line,index)=>[line,'voice/a3/' + cue + index + '.mp3'])))
+const roles = checkCast ? Object.keys(people).filter(id=>id!=='xuan') : ['xuan']
+const files = new Map(roles.flatMap(speaker=>Object.entries(cast[speaker]).flatMap(([cue,lines])=>
+  lines.map((line,index)=>[line,voicePath({speaker,cue,index})]))))
 const requests = new WeakMap()
 let browser
 
-async function visit(mobile,legacy = false) {
+async function visit(mobile,legacy = false,opponentId,practice) {
   const page = await browser.newPage({
     viewport: mobile ? {width:568,height:320} : {width:1366,height:768},
     isMobile:mobile, hasTouch:mobile, locale:'zh-TW',
@@ -29,7 +35,14 @@ async function visit(mobile,legacy = false) {
   page.on('request',request=>{
     if (new URL(request.url()).pathname.endsWith('.mp3')) requests.get(page).push(request.url())
   })
-  await page.addInitScript(legacy=>{
+  await page.addInitScript(({legacy,opponentId,practice})=>{
+    if (opponentId && !localStorage.getItem('mist-appearance-v1')) {
+      localStorage.setItem('mist-appearance-v1',JSON.stringify({opponentId,avatarId:opponentId}))
+      localStorage.setItem('mist-preferences',JSON.stringify({
+        music:false,sound:false,motion:false,autoFullscreen:false,quality:'low',
+      }))
+      if (practice) sessionStorage.setItem('mist-practice-v2',JSON.stringify(practice))
+    }
     if (legacy && !localStorage.getItem('mist-preferences')) {
       localStorage.setItem('mist-preferences',JSON.stringify({voice:false,voiceLevel:70,music:false,sound:false}))
     }
@@ -61,7 +74,7 @@ async function visit(mobile,legacy = false) {
       return connect.call(this,to,...args)
     }
     window.voiceLevel = () => Math.round(buses[2]?.gain.value*100)
-  },legacy)
+  },{legacy,opponentId,practice})
   // A Pages build points at the public server even if served on loopback.
   await page.routeWebSocket(url=>!local(url),ws=>ws.close())
   await page.goto(root)
@@ -100,9 +113,88 @@ async function recordings() {
     }
     return seen.size
   },[...files.values()])
-  assert.equal(count,Object.values(sayings).flat().length)
+  assert.equal(count,checkCast ? 480 : 144)
   await page.close()
   console.log('✔ ' + count + ' 句配音皆能從網站載入、解碼且有不同聲音資料')
+}
+
+async function checkPortrait(page,id,mood) {
+  const url = mood === 'neutral' ? 'art/players/' + id + '.webp' : 'art/expressions/' + id + '-' + mood + '.webp'
+  const face = page.locator('.player:not(.self) .portrait i[data-mood="' + mood + '"]')
+  const src = new URL(url,root).href
+  assert.ok((await face.evaluate(i=>getComputedStyle(i).backgroundImage)).includes(src),url)
+  await page.evaluate(async src=>{
+    const img = new Image()
+    img.src = src
+    await img.decode()
+  },src)
+  assert.equal(await page.locator('.player.self .portrait i').getAttribute('data-mood'),'neutral')
+}
+
+async function greet(id,mobile) {
+  const p = await visit(mobile,false,id)
+  assert.equal(requests.get(p).length,0,'封面不預載角色配音')
+  await enter(p)
+  const name = people[id][0]
+  const greeting = await line(p).innerText()
+  assert.ok(cast[id].open.includes(greeting),name)
+  await heard(p,greeting,1)
+  await checkPortrait(p,id,'neutral')
+  await ask(p).click()
+  const strip = p.locator('.master-talk')
+  assert.equal(await strip.locator('.answer').count(),3)
+  await click(strip,name+'，好棋！')
+  const reply = await line(p).innerText()
+  assert.ok(cast[id].thanks.includes(reply),name)
+  await heard(p,reply,2)
+  await checkPortrait(p,id,'happy')
+  await ask(p).click()
+  await checkPortrait(p,id,'neutral')
+  await click(strip,'最近對話')
+  assert.equal(await strip.locator('.quotation span').innerText(),reply)
+  await click(strip,'重播這句')
+  await heard(p,reply,3,70,2)
+  assert.equal(requests.get(p).length,2,'重播不重複下載')
+  await p.close()
+}
+
+// Restore a two-piece practice position just before the player's fifth claim,
+// resignation or draw offer. Exercise the real board and result dialogue.
+async function finish(id,cue) {
+  const practice = freshGame('easy',cue === 'lose' ? 'seals' : 'classic')
+  Object.assign(practice,{opponentId:id,dice:null,opening:false})
+  practice.match.deck = []
+  const { game } = practice.match
+  game.board.fill(null)
+  game.board[1] = {side:'red',rank:'guard'}
+  game.board[31] = {side:'black',rank:'guard'}
+  game.sides = ['red','black']
+  game.turn = 1
+  if (cue === 'lose') {
+    game.scores = [4,0]
+    game.seals = [9]
+  }
+  if (cue === 'draw') game.quiet = 23
+  practice.match = applyAction(practice.match,{type:'move',from:31,to:30})
+  const p = await visit(true,false,id,practice)
+  await enter(p,'繼續對局')
+  assert.equal(requests.get(p).length,0,'續局不應重新問候')
+  if (cue === 'lose') {
+    await p.locator('main [data-at="1"]').click()
+    await p.locator('main [data-at="9"]').click()
+  } else if (cue === 'draw') {
+    await action(p,'提和')
+    await click(p,'送出提和')
+  } else {
+    await action(p,'認輸')
+    await click(p,'確認認輸')
+  }
+  const parting = await p.locator('dialog .parting').innerText()
+  const text = cast[id][cue].find(line=>parting.includes(line))
+  assert.ok(text && parting.includes(people[id][0]),parting)
+  await heard(p,text,1)
+  await checkPortrait(p,id,{win:'happy',lose:'sad',draw:'neutral'}[cue])
+  await p.close()
 }
 
 async function shot(page,name) {
@@ -367,7 +459,8 @@ async function silentBrowser() {
 }
 
 async function online() {
-  const pages = await Promise.all([visit(false),visit(true)])
+  const pages = await Promise.all([visit(false,false,checkCast ? 'mo' : undefined),
+    visit(true,false,checkCast ? 'yun' : undefined)])
   await Promise.all(pages.map(async p=>{
     await enter(p,'線上對戰')
     await click(p,'快速配對')
@@ -375,15 +468,26 @@ async function online() {
   }))
   const check = async p=>{
     assert.equal(await p.locator('.sage,.sage-name,.master-talk,.parting').count(),0)
-    assert.equal(requests.get(p).length,0,'真人對戰不載入玄機子配音')
+    assert.equal(requests.get(p).length,0,'真人對戰不載入任何電腦對手配音')
     assert.equal(await p.evaluate(()=>window.spoken.length),0)
     await button(p,'聊天').waitFor()
   }
   await Promise.all(pages.map(check))
   await roll(pages)
   await Promise.all(pages.map(check))
+  if (checkCast) {
+    await checkPortrait(pages[0],'yun','neutral')
+    await checkPortrait(pages[1],'mo','neutral')
+    await Promise.all(pages.map(p=>click(p,'聊天')))
+    const text = '好棋！再來一局？'
+    await pages[0].getByRole('textbox',{name:'訊息'}).fill(text)
+    await click(pages[0],'送出訊息')
+    await pages[1].getByRole('log').getByText(text,{exact:true}).waitFor()
+    await Promise.all(pages.map(p=>click(p,'關閉聊天')))
+    await Promise.all(pages.map(check))
+  }
   await action(pages[0],'對局設定')
-  assert.equal(await button(pages[0],'試聽玄機子').count(),0,'真人對戰不提供試聽')
+  assert.equal(await pages[0].getByRole('button',{name:/^試聽/}).count(),0,'真人對戰不提供試聽')
   await click(pages[0],'關閉')
   await check(pages[0])
   await Promise.all(pages.map(p=>p.close()))
@@ -397,10 +501,19 @@ try {
   if (server) await Promise.race([once(server.stdout,'data'),once(server,'exit').then(()=>{throw Error('伺服器啟動失敗')})])
   const executablePath = process.env.CHROMIUM_PATH || ['/usr/bin/chromium','/usr/bin/google-chrome'].find(existsSync)
   browser = await chromium.launch({executablePath})
-  await settings()
-  await silentBrowser()
-  await solo(false)
-  await solo(true)
+  if (checkCast) {
+    for (const [i,id] of roles.entries()) await greet(id,i%2===1)
+    console.log('✔ 十位新棋手問候、具名回應、表情復原、最近對話與重播')
+    await finish('ling','lose')
+    await finish('zero','win')
+    await finish('tuan','draw')
+    console.log('✔ 第五印落敗、對手認輸、協議和棋的角色結語與表情')
+  } else {
+    await settings()
+    await silentBrowser()
+    await solo(false)
+    await solo(true)
+  }
   await online()
   await recordings()
   assert.deepEqual(errors,[])

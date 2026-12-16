@@ -5,6 +5,7 @@ import { avatarUrl, defaults, people, sampleText, sampleUrl, sceneUrl, themes,
 import { createMatch } from '../game/rules.ts'
 import { sayings } from '../game/sayings.ts'
 import { playVoice, stopVoice, unlockAudio } from '../audio.ts'
+import { SpeakingPortrait } from './Master.tsx'
 import { Board } from './Board.tsx'
 
 const parts = ['整套主題', '背景', '棋盤', '棋子', '電腦對手', '我的頭像']
@@ -18,7 +19,7 @@ for (const index of [0,3,6,7,9,12,14,17,18,20,23,25,27,30]) {
 }
 for (const i of [4,10,19,22,28]) display.board[i] = null
 
-function Audition({ id, volume }: { id: Character, volume:number }) {
+function Audition({ id, volume, online }: { id: Avatar, volume:number, online:boolean }) {
   const [active, setActive] = useState<number | null>(null)
   const [failed, setFailed] = useState(false)
   const timer = useRef(0)
@@ -29,25 +30,34 @@ function Audition({ id, volume }: { id: Character, volume:number }) {
   }
   useEffect(() => () => { clearTimeout(timer.current); stopVoice() }, [])
   function play(n:number) {
+    if (id === 'player' || online || !volume) return
     stop()
     setFailed(false)
     if (active === n) return
     unlockAudio()
     setActive(n)
     timer.current = window.setTimeout(() => { setFailed(true); setActive(null) }, 3400)
-    playVoice(sampleUrl(id,n), (volume || 70) / 100, seconds => {
+    playVoice(sampleUrl(id,n), volume / 100, seconds => {
       clearTimeout(timer.current)
       timer.current = window.setTimeout(() => setActive(null), seconds * 1000 + 60)
     })
   }
-  return <div className="takes">
-    {['得意','認輸'].map((label,n) => <button type="button" key={label} aria-pressed={active === n}
-      aria-label={(active === n ? '停止' : '試聽') + people[id][0] + '的' + label + '語音'} onClick={() => play(n)}>
-      <b>{active === n ? <Square fill="currentColor"/> : <Volume2/>}{label}</b>
-      <span>{id === 'xuan' ? n ? sayings.lose[1] : sayings.cpuTake[0] : sampleText(id,n)}</span>
-      {active === n && <AudioLines/>}
-    </button>)}
-    {failed && <small role="alert">語音暫時無法播放，請再試一次。</small>}
+  const [name, title, description] = id === 'player' ? ['弈者', '預設頭像', '沿用原本的弈者頭像。'] : people[id]
+  const mood = active == null || id === 'xuan' ? 'neutral' : active === 0 ? 'happy' : 'sad'
+  return <div className="voice-stage">
+    <div className="speaker">
+      <SpeakingPortrait id={id} mood={mood} alt={name}/>
+      <div><small>{title}</small><strong>{name}</strong><p>{description}</p></div>
+    </div>
+    {id !== 'player' && !online && <div className="takes">
+      {['得意','認輸'].map((label,n) => <button type="button" key={label} aria-pressed={active === n}
+        aria-label={(active === n ? '停止' : '試聽') + name + '的' + label + '語音'} disabled={!volume} onClick={() => play(n)}>
+        <b>{active === n ? <Square fill="currentColor"/> : <Volume2/>}{label}</b>
+        <span>{id === 'xuan' ? n ? sayings.lose[1] : sayings.cpuTake[0] : sampleText(id,n)}</span>
+        {active === n && <AudioLines/>}
+      </button>)}
+      {failed && <small role="alert">語音暫時無法播放，請再試一次。</small>}
+    </div>}
   </div>
 }
 
@@ -66,8 +76,7 @@ export function Atelier({value, locked, online, volume, apply}: {
   const characterTab = tab >= 4
   const ids: Avatar[] = tab === 5 ? ['player',...cast] : cast
   const setId = styles.find(k => keys.every(key => draft[key] === k))
-  const title = characterTab ? selected === 'player' ? '弈者' : people[selected][0] :
-    tab === 0 ? setId ? themes[setId][0] : '自由混搭' : themes[draft[keys[tab - 1]]][tab]
+  const title = characterTab ? '' : tab ? themes[draft[keys[tab - 1]]][tab] : setId ? themes[setId][0] : '自由混搭'
   const pick = (id: ThemeId) => {
     change(current => tab ? { ...current, [keys[tab-1]]:id }
       : { ...current, background:id, board:id, pieces:id, opponentId:online ? current.opponentId : themes[id][4] })
@@ -98,15 +107,7 @@ export function Atelier({value, locked, online, volume, apply}: {
     <div className="fit-content" inert={loading}>
       <div className="showcase" data-board={draft.board} data-pieces={draft.pieces}>
         <img className="scene" src={sceneUrl(draft.background)} alt=""/>
-        {characterTab ? <div className="voice-stage">
-          <div className="speaker">
-            <img src={avatarUrl(selected)} alt={title}/>
-            <div><small>{selected === 'player' ? '預設頭像' : people[selected][1]}</small>
-              <strong>{title}</strong><p>{selected === 'player' ? '沿用原本的弈者頭像。' : people[selected][2]}</p>
-            </div>
-          </div>
-          {selected !== 'player' && <Audition id={selected} key={selected} volume={volume}/>}
-        </div> : <>
+        {characterTab ? <Audition id={selected} key={selected} volume={volume} online={online}/> : <>
           <div className="scene-name"><strong>{title}</strong>
             <button aria-pressed={hideBoard} onClick={() => setHide(!hideBoard)}>{hideBoard ? '顯示棋盤' : '只看背景'}</button>
           </div>
@@ -136,7 +137,7 @@ export function Atelier({value, locked, online, volume, apply}: {
     </div>
     <footer>
       <button className="reset-outfit" disabled={loading} onClick={() => {change(online ? {...defaults,opponentId:draft.opponentId} : defaults);setError('')}}><RotateCcw/>還原預設</button>
-      <small role="status">{error || (locked ? '棋桌立即更新，角色與頭像下局生效' :
+      <small role="status">{error || (characterTab && !online && !volume ? '請在對局設定調高語音音量' : locked ? '棋桌立即更新，角色與頭像下局生效' :
         online ? '對手只會看到你的頭像' : characterTab ? '點選得意或認輸，試聽角色語音' : '套用整套主題會一併選擇電腦對手')}</small>
       <button className="save-outfit" disabled={loading} onClick={confirm}><Check/>{loading ? '載入中' : '套用造型'}</button>
     </footer>

@@ -1,14 +1,17 @@
 import { type Game, winScore, isLegacy } from './rules.ts'
-import { sayings, type Cue } from './sayings.ts'
+import type { Cue } from './sayings.ts'
+import type { Character } from '../appearance.ts'
+import { cast, type Remark } from './cast.ts'
+export type { Remark } from './cast.ts'
 
 export type Frequency = 'quiet' | 'normal' | 'chatty'
 export const responses = {
   retort: '別高興得太早。', thanks: '前輩好棋！', challenge: '敢不敢再接我一招？', mercy: '前輩，這回就讓我吧。',
 }
 export type Reply = keyof typeof responses
-export type Remark = { cue: Cue, index: number }
 export type Conversation = {
   id: string
+  speaker: Character
   seen: string[]
   recent: Remark[]
   highWater: number
@@ -20,8 +23,8 @@ export type Conversation = {
   count: number
 }
 
-export function newConversation(id: string): Conversation {
-  return { id, seen: [], recent: [], highWater: 0, nextPly: 0, lastAt: 0, greeted: false, started: false, ended: false, count: 0 }
+export function newConversation(id: string, speaker: Character = 'xuan'): Conversation {
+  return { id, speaker, seen: [], recent: [], highWater: 0, nextPly: 0, lastAt: 0, greeted: false, started: false, ended: false, count: 0 }
 }
 
 export function repliesFor(cue?: Cue): Reply[] {
@@ -76,18 +79,19 @@ function fitsScore(cue: Cue, index: number, game?: Game) {
 }
 
 export function say(log: Conversation, cue: Cue, rng = Math.random, game?: Game) {
-  const pool = sayings[cue].map((_,i) => i).filter(i => fitsScore(cue, i, game) && !log.seen.includes(cue + i))
+  const indices = cast[log.speaker][cue].map((_, i) => i)
+  const pool = indices.filter(i => (log.speaker !== 'xuan' || fitsScore(cue, i, game)) && !log.seen.includes(cue + i))
   // User-initiated conversations may exhaust a reply category. Never repeat
   // an unsolicited remark, even when undoing and trying a different line.
   if (!pool.length) {
     if (!(cue in responses)) return
     log.seen = log.seen.filter(key => !key.startsWith(cue))
     const previous = log.recent.findLast(l => l.cue === cue)
-    pool.push(...sayings[cue].map((_, i) => i).filter(i => i !== previous?.index))
+    pool.push(...indices.filter(i => i !== previous?.index))
   }
   const index = pool[Math.floor(rng() * pool.length)]!
   log.seen.push(cue + index)
-  const remark = { cue, index }
+  const remark = { cue, index, speaker: log.speaker }
   log.recent = [...log.recent.slice(-9), remark]
   return remark
 }

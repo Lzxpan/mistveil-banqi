@@ -9,6 +9,8 @@
 .thinking::before { animation:sage-light 1.4s ease-in-out alternate infinite }
 @keyframes sage-light { to { box-shadow:0 0 12px #ffe0a0; border-color:#fff6bc } }
 .parting { margin:14px 0; color:#c2efe6; font:600 16px/1.65 var(--serif) }
+.parting:has(img) { display:flex; align-items:center; justify-content:center; gap:12px; text-align:left; text-wrap:pretty }
+.parting img { width:clamp(40px,9dvh,64px); flex:none; aspect-ratio:1; border-radius:50%; border:1px solid var(--gold); object-fit:cover }
 .voice-setting { display:flex; align-items:center; gap:12px; border-bottom:1px solid #e4daaf38 }
 .voice-setting .option { flex:1; border-bottom:0 }
 .voice-sample { min-height:44px; padding-inline:6px; gap:5px; color:var(--aqua); font-size:14px }

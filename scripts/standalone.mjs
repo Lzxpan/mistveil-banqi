@@ -3,6 +3,7 @@
 import { readFileSync, writeFileSync, readdirSync } from 'node:fs'
 import { extname } from 'node:path'
 import { sayings } from '../src/game/sayings.ts'
+import { cast, voicePath } from '../src/game/cast.ts'
 const text = name => readFileSync(name, 'utf8')
 const mime = { '.js':'text/javascript', '.svg':'image/svg+xml', '.webp':'image/webp', '.woff':'font/woff', '.mp3':'audio/mpeg' }
 function embed(path) {
@@ -33,7 +34,15 @@ const voices = Object.entries(sayings).flatMap(([cue, lines]) => lines.map((_, i
 })).join('')
 // These assets are looked up by validated catalogue ID at runtime, so they
 // do not appear as literals in the JS bundle. Keep them individually addressable.
-const assets = ['art/valley.webp', ...['art/players', 'art/realms', 'voice/samples'].flatMap(dir =>
+// Derive the list from the dialogue script: a missing clip must fail the build.
+// The audition clips are already referenced by the cast, so embed them only once.
+const roles = Object.keys(cast).filter(id => id !== 'xuan')
+const castFiles = roles.flatMap(speaker => [
+  ...['happy', 'sad'].map(mood => 'art/expressions/' + speaker + '-' + mood + '.webp'),
+  ...Object.entries(cast[speaker]).flatMap(([cue, lines]) =>
+    lines.map((_, index) => voicePath({ speaker, cue, index }))),
+])
+const assets = ['art/valley.webp', ...castFiles, ...['art/players', 'art/realms'].flatMap(dir =>
   readdirSync('dist/' + dir).filter(f => /\.(?:webp|mp3)$/.test(f)).map(file => dir + '/' + file)
 )].map(path => `<script type="${mime[extname(path)]}" id="asset-${path}">${embed('/' + path)}</script>`).join('')
 const notices = text('dist/THIRD_PARTY.txt') + '\n' + text('dist/fonts/wenkai-LICENSE.txt')

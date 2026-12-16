@@ -11,7 +11,8 @@ import type { Difficulty } from './game/ai.ts'
 import { playSound, setAudio, unlockAudio } from './audio.ts'
 import { useRoom } from './useRoom.ts'
 import { Cover, PhoneTools, RotationHint, tabFlag, flagTab } from './ui/Cover.tsx'
-import { quote, useMaster } from './ui/Master.tsx'
+import { portraitUrl, SpeakingPortrait, useMaster } from './ui/Master.tsx'
+import { quote } from './game/cast.ts'
 import { useFirstTurn } from './ui/FirstTurn.tsx'
 import { DifficultyPicker, FloatNote, Losses, SealScore, ThreatButton } from './ui/Hud.tsx'
 import { usePhoneScreen } from './ui/screen.ts'
@@ -20,7 +21,7 @@ import { DiceStage } from './ui/Dice.tsx'
 import { Chat, ChatButton, Opening } from './ui/Online.tsx'
 import { defaults, HistoryPanel, Lobby, Modal, resultText, Rules, Settings, SpellIcon } from './ui/Panels.tsx'
 
-import { readAppearance, saveAppearance, PieceTheme, character, avatar, people, sampleUrl, sceneUrl, avatarUrl, type Appearance } from './appearance.ts'
+import { readAppearance, saveAppearance, PieceTheme, character, avatar, people, sceneUrl, avatarUrl, type Appearance } from './appearance.ts'
 import { Atelier } from './ui/Atelier.tsx'
 
 type Panel = 'propose' | 'atelier' | 'rules' | 'prefs' | 'lobby' | 'difficulty' | 'history' | 'restart' | 'resign' | 'leave' | 'end' | 'draw' | 'skillInfo' | 'previous' | 'switch' | 'more'
@@ -346,14 +347,19 @@ export default function App() {
     const self = seat === s
     const name = inRoom ? room!.players[s]!.name : self ? (cpu.practice ? '你 · 練習' : '你') : opponentName
     const portraitId = inRoom ? avatar(room!.players[s]!.avatarId) : self ? avatarId : opponentId
-    const face = <i style={{backgroundImage: 'url("' + avatarUrl(portraitId) + '")', backgroundSize:'cover', backgroundPosition:'center'}}/>
+    const mood = !self && soloTable ? master.mood : 'neutral'
+    // Keep the approved portrait behind the expression while its image loads.
+    const base = 'url("' + avatarUrl(portraitId) + '")'
+    const image = mood === 'neutral' ? base : 'url("' + portraitUrl(portraitId, mood) + '"),' + base
+    const face = <i data-mood={mood} style={{ backgroundImage:image, backgroundSize:'cover', backgroundPosition:'center' }}/>
     const side = sides[s]
     const turnHere = result ? s === (result.winner ?? seat) : opening || reconnecting ? !self : s === game.turn
-    const canTalk = !self && !paired && prefs.dialogue && opponentId === 'xuan'
+    const canTalk = !self && soloTable && prefs.dialogue
+    const talkLabel = '與' + name + '交談'
     return <div className={'player' + (self ? ' self' : '') + (self && !paired && cpu.practice ? ' practicing' : '') + (game.turn === s && !result && !opening ? ' active' : '')}>
       {turnHere && turn}
-      {canTalk ? <button className={'portrait sage' + (thinking ? ' thinking' : '')} aria-label="與玄機子交談"
-        title="與玄機子交談" onClick={talk}>{face}<MessageCircle aria-hidden="true"/></button>
+      {canTalk ? <button className={'portrait sage' + (thinking ? ' thinking' : '')} aria-label={talkLabel}
+        title={talkLabel} onClick={talk}>{face}<MessageCircle aria-hidden="true"/></button>
         : <span className="portrait">{face}</span>}
       <div className="identity">
         <div className="who">
@@ -511,8 +517,8 @@ export default function App() {
         ? <Opening key={room.code + room.round} net={{ ...net, room }} chat={chatButton} exit={leave}/>
         : <Lobby net={net} invite={invitation} initial={variant}/>
       case 'rules': return <Rules legacy={isLegacy(game)} variant={variant} online={paired}/>
-      case 'prefs': return <Settings dualStats={cpu.dualStats} legacy={isLegacy(game)} opponentName={opponentName}
-        sampleUrl={opponentId === 'xuan' ? undefined : sampleUrl(opponentId,0)} prefs={prefs} update={setPrefs} stats={cpu.stats} classicStats={cpu.classicStats} variant={variant} online={!!room || connecting}/>
+      case 'prefs': return <Settings dualStats={cpu.dualStats} legacy={isLegacy(game)} opponentId={onCover ? appearance.opponentId : opponentId}
+        prefs={prefs} update={setPrefs} stats={cpu.stats} classicStats={cpu.classicStats} variant={variant} online={!!room || connecting}/>
       case 'skillInfo': return <div className="skill-help"><SpellIcon skill={explained}/><div>
         <b>{spells[explained].title} · {game.used[rival].includes(explained) ? '已用' : '未用'}</b>
         <p>{spells[explained].info}</p>每局限用一次。
@@ -554,8 +560,11 @@ export default function App() {
       </>
       case 'end': return result && <div className="center">
         <p>{resultText(result, seat, game)} · 共 {history.length} 手</p>
-        {!online && master.latest && ['win','lose','draw'].includes(master.latest.cue) &&
-          <blockquote className="parting">{opponentName}「{quote(master.latest)}」</blockquote>}
+        {!online && master.parting &&
+          <blockquote className="parting">
+            {opponentId !== 'xuan' && <SpeakingPortrait id={opponentId} mood={master.mood}/>}
+            <span>{opponentName}「{quote(master.parting)}」</span>
+          </blockquote>}
         {classic ? <h3>經典暗棋 · 我方吃子 {history.filter(m => m.captured && m.seat === seat).length} 枚</h3> :
           <h3>我方 {scores[seat]}　<Jewel lit/>　{scores[rival]} 對手</h3>}
         {online && <p>{opponent?.left ? '對手已離開房間' : me?.rematch ? '等待對手同意再戰' : opponent?.rematch ? '對手邀你再戰一局' : '再戰將重新選擇先後手'}</p>}

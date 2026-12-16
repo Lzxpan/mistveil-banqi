@@ -8,6 +8,7 @@ import { DiceSummary } from './Dice.tsx'
 import { type useRoom } from '../useRoom.ts'
 import type { Frequency } from '../game/conversation.ts'
 import { voiceUrl } from './Master.tsx'
+import { people, type Character } from '../appearance.ts'
 import type { Quality } from './JadeLayer.tsx'
 import { Board, Jewel } from './Board.tsx'
 import { playVoice, setVoiceVolume, stopVoice, tracks, type Track } from '../audio.ts'
@@ -134,13 +135,14 @@ export const defaults = {
   quality: 'auto' as Quality, dialogue: true, frequency: 'normal' as Frequency, voice: true, voiceConfigured: true, voiceLevel: 70,
   track: 'bamboo' as Track, sfxLevel: 80, musicLevel: 50,
 }
-export function Settings({ prefs, update, stats, dualStats, classicStats, variant, online, legacy, opponentName = '玄機子', sampleUrl }: {
+export function Settings({ prefs, update, stats, dualStats, classicStats, variant, online, legacy, opponentId }: {
   prefs: typeof defaults, update: (s: typeof defaults) => void, stats: Stats, classicStats: Stats, variant: Variant, online: boolean,
-  dualStats: Stats, legacy: boolean, opponentName?: string, sampleUrl?: string,
+  dualStats: Stats, legacy: boolean, opponentId: Character,
 }) {
   const [group, setGroup] = useState(variant)
   const [oldRules, setOldRules] = useState(legacy)
   const record = group === 'classic' ? classicStats : oldRules ? dualStats : stats
+  const opponentName = people[opponentId][0]
   const previewLevel = !online && prefs.dialogue && prefs.voice ? prefs.voiceLevel / 100 : 0
   useEffect(() => setVoiceVolume(previewLevel), [previewLevel])
   useEffect(() => stopVoice, [])
@@ -192,7 +194,7 @@ export function Settings({ prefs, update, stats, dualStats, classicStats, varian
         <div className="voice-setting">
           {toggle('voice')}
           <button className="voice-sample" aria-label={'試聽' + opponentName} disabled={!previewLevel}
-            onClick={() => playVoice(sampleUrl ?? voiceUrl({ cue: 'open', index: 0 }), previewLevel)}><Volume2/>試聽</button>
+            onClick={() => playVoice(voiceUrl({ cue: 'open', index: 0, speaker: opponentId }), previewLevel)}><Volume2/>試聽</button>
         </div>
         {volume('voiceLevel', '語音音量')}
       </>}

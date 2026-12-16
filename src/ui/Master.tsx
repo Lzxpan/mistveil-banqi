@@ -1,27 +1,54 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { ChevronLeft, ChevronRight, MessageCircle, History, Volume2, X } from 'lucide-react'
 import { advance, newConversation, repliesFor, responses, say, type Conversation, type Frequency, type Remark, type Reply } from '../game/conversation.ts'
-import { sayings } from '../game/sayings.ts'
+import { cast, expression, quote, voicePath, type Mood } from '../game/cast.ts'
 import type { Game } from '../game/rules.ts'
-import { sampleText, sampleUrl, type Character } from '../appearance.ts'
+import { asset, avatarUrl, character, people, type Character, type Avatar } from '../appearance.ts'
 import { playVoice, stopVoice } from '../audio.ts'
 
-// Standalone embeds each clip separately. On Pages, request just the spoken line.
-type Played = Remark & { speaker?: Character }
-export function voiceUrl({ cue, index, speaker }: Played) {
-  if (speaker && speaker !== 'xuan') return sampleUrl(speaker,index)
-  const key = cue + index
-  return document.getElementById('voice-' + key)?.textContent || import.meta.env.BASE_URL + 'voice/a3/' + key + '.mp3'
+// Standalone A3 clips predate the shared asset data blocks.
+export function voiceUrl(line: Remark) {
+  if (!line.speaker || line.speaker === 'xuan') {
+    const embedded = document.getElementById('voice-' + line.cue + line.index)?.textContent
+    if (embedded) return embedded
+  }
+  return asset(voicePath(line))
 }
-export const quote = ({cue,index,speaker}: Played) => speaker && speaker !== 'xuan' ? sampleText(speaker,index) : sayings[cue][index]
+
+export function portraitUrl(id: Avatar, mood: Mood) {
+  return mood === 'neutral' || id === 'player' || id === 'xuan'
+    ? avatarUrl(id) : asset('art/expressions/' + id + '-' + mood + '.webp')
+}
+
+export function SpeakingPortrait({ id, mood, alt = '' }: { id: Avatar, mood: Mood, alt?: string }) {
+  return <img src={portraitUrl(id, mood)} alt={alt} data-mood={mood} onError={({ currentTarget }) => {
+    const base = avatarUrl(id)
+    if (currentTarget.getAttribute('src') !== base) currentTarget.src = base
+  }}/>
+}
+
 type Prefs = { dialogue: boolean, frequency: Frequency, voice: boolean, voiceLevel: number }
 const shortReply = { retort: '別得意', thanks: '好棋！', challenge: '接招吧', mercy: '讓我吧' }
 const storageKey = 'mist-conversations-v1'
 function readLogs(): Conversation[] {
   try {
     const logs = JSON.parse(sessionStorage.getItem(storageKey) || '[]')
-    return Array.isArray(logs) ? logs.filter(l => l && Array.isArray(l.seen) && Array.isArray(l.recent)
-      && l.recent.every((r: Remark) => r && Object.hasOwn(sayings, r.cue) && Number.isInteger(r.index) && typeof quote(r) === 'string')) : []
+    if (!Array.isArray(logs)) return []
+    return logs.filter((log: Conversation) => {
+      if (!log || typeof log.id !== 'string' || !Array.isArray(log.seen) || !Array.isArray(log.recent)) return false
+      if (!log.speaker) {
+        // The two-take preview used lose[1] for its second sample. In the
+        // complete script that same recording is the first concession.
+        log.speaker = character(log.id.split('/').at(-1))
+        if (log.speaker !== 'xuan') {
+          log.recent.forEach(r => { if (r?.cue === 'lose' && r.index === 1) r.index = 0 })
+          log.seen = log.recent.map(r => r.cue + r.index)
+        }
+      }
+      return Object.hasOwn(cast, log.speaker) && log.recent.every(r =>
+        r && (r.speaker ?? 'xuan') === log.speaker && Object.hasOwn(cast[log.speaker], r.cue)
+        && Number.isInteger(r.index) && typeof quote(r) === 'string')
+    })
   } catch { return [] }
 }
 function storeLog(log: Conversation) {
@@ -34,7 +61,7 @@ export function useMaster(gameId: string, game: Game, opening: boolean, enabled:
   const id = speaker === 'xuan' ? gameId : gameId + '/' + speaker
   const memo = useRef<Conversation | null>(null)
   const [view, setView] = useState<View>('closed')
-  const [latest, setLatest] = useState<Played>()
+  const [latest, setLatest] = useState<Remark>()
   const [offset, setOffset] = useState(0)
   const timer = useRef(0)
   // Moving needs the board prompt back, but let the spoken line finish.
@@ -46,7 +73,7 @@ export function useMaster(gameId: string, game: Game, opening: boolean, enabled:
     stopVoice()
     hide()
   }, [hide])
-  const show = useCallback((line: Played) => {
+  const show = useCallback((line: Remark) => {
     setLatest(line)
     setView('line')
     // The four-second visual hint and the audio clip have independent lifetimes.
@@ -62,8 +89,8 @@ export function useMaster(gameId: string, game: Game, opening: boolean, enabled:
     if (!enabled || !prefs.dialogue) return
     if (memo.current?.id !== id) {
       close()
-      const previous = readLogs().find(l => l.id === id)
-      const log = previous ?? newConversation(id)
+      const previous = readLogs().find(l => l.id === id && l.speaker === speaker)
+      const log = previous ?? newConversation(id, speaker)
       memo.current = log
       setLatest(log.recent.at(-1))
       // A restored game is not a new move or an invitation to repeat the greeting.
@@ -77,23 +104,6 @@ export function useMaster(gameId: string, game: Game, opening: boolean, enabled:
       }
     }
     const log = memo.current
-    // During casting, use only the recorded takes, never substitute the master's voice.
-    if (speaker !== 'xuan') {
-      const move = game.history.at(-1)
-      const lost = !log.ended && game.result?.winner === 0
-      const proud = !game.result && move?.seat === 1 && (move.claimed != null ||
-        (speaker !== 'tuan' && move.captured)) && game.history.length > log.highWater && !log.count
-      log.highWater = Math.max(log.highWater,game.history.length)
-      log.ended = !!game.result
-      if (lost || proud) {
-        const take: Played = { cue: lost ? 'lose' : 'cpuSeal', index: lost ? 1 : 0, speaker }
-        log.count++
-        log.recent.push(take)
-        if (!document.hidden) show(take)
-      }
-      storeLog(log)
-      return
-    }
     const line = advance(log, game, opening, prefs.frequency, Date.now())
     storeLog(log)
     if (line && !document.hidden) show(line)
@@ -130,13 +140,19 @@ export function useMaster(gameId: string, game: Game, opening: boolean, enabled:
   const recent = log?.recent ?? []
   const visible = enabled && prefs.dialogue && log?.id === id && view !== 'closed'
   const current = view === 'log' ? recent.at(-1 - offset) : latest
+  const mood: Mood = speaker === 'xuan' ? 'neutral'
+    : game.result ? game.result.winner === 1 ? 'happy' : game.result.winner === 0 ? 'sad' : 'neutral'
+    : visible && view !== 'choices' ? expression(current?.cue) : 'neutral'
+  const choices = speaker === 'xuan' ? responses : {
+    ...responses, thanks: people[speaker][0] + '，好棋！', mercy: '這回就讓我吧。',
+  }
   const line = visible && view === 'line' && current && <aside className="float-note master-talk line" role="status" key={current.cue + current.index}>
     <div className="quotation"><MessageCircle aria-hidden="true"/><span>{quote(current)}</span></div>
   </aside>
   const strip = visible && view !== 'line' && <aside className={'master-talk ' + view} aria-label="棋間對話">
     {view === 'choices' ? <>
-      {repliesFor(latest?.cue).map(key => <button key={key} className="answer" aria-label={responses[key]} title={responses[key]} onClick={() => answer(key)}>
-        <span>{responses[key]}</span><b>{shortReply[key]}</b>
+      {repliesFor(latest?.cue).map(key => <button key={key} className="answer" aria-label={choices[key]} title={choices[key]} onClick={() => answer(key)}>
+        <span>{choices[key]}</span><b>{shortReply[key]}</b>
       </button>)}
       <button className="history" disabled={!recent.length} aria-label="最近對話" onClick={() => browse(0)}><History/></button>
     </> : current && <>
@@ -152,5 +168,8 @@ export function useMaster(gameId: string, game: Game, opening: boolean, enabled:
     </>}
     <button className="end-talk" aria-label="收起對話" onClick={close}><X/></button>
   </aside>
-  return { strip, line, choose, hide, close, latest: prefs.dialogue && log?.id === id ? latest : undefined }
+  // A follow-up reply after the final move must not replace the farewell in the result dialog.
+  const parting = game.result && prefs.dialogue && log?.id === id
+    ? recent.findLast(r => r.cue === 'win' || r.cue === 'lose' || r.cue === 'draw') : undefined
+  return { strip, line, choose, hide, close, mood, parting }
 }

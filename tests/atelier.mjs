@@ -68,6 +68,14 @@ try {
       const before = await p.evaluate(()=>window.voices.length)
       await button.click()
       await p.waitForFunction(n=>window.voices.length>n,before)
+      const mood = index ? 'sad' : 'happy'
+      const path = 'art/expressions/' + id + '-' + mood + '.webp'
+      const paired = await panel.locator('.speaker img[data-mood="'+mood+'"]').evaluate(async (img,{path,offline})=>{
+        await img.decode()
+        const expected = offline ? document.getElementById('asset-'+path)?.textContent : '/' + path
+        return img.getAttribute('src') === expected
+      },{path,offline:!!offline})
+      assert.ok(paired,path)
     }
   }
   assert.equal(await p.evaluate(()=>window.voices.length),20)
@@ -110,7 +118,7 @@ try {
   assert.equal(await p.locator('.top .who strong').innerText(),'小桃')
   assert.equal(await p.evaluate(()=>JSON.parse(localStorage.getItem('mist-appearance-v1')).opponentId),'hu')
   assert.deepEqual(errors,[])
-  console.log('✔ 七套棋境、十位新棋手全部 20 句實際解碼、混搭預覽、五種尺寸、首擲鎖定與重整',offline?'（離線，無外部連線）':'')
+  console.log('✔ 七套棋境、十位新棋手全部 20 句試聽及對應表情、混搭預覽、五種尺寸、首擲鎖定與重整',offline?'（離線，無外部連線）':'')
 }finally{
   await browser?.close()
   server?.kill()
