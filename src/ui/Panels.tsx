@@ -3,14 +3,14 @@ import { TurningPoints } from './Review.tsx'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { Check, ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight, Copy, Link2, LoaderCircle, Swords, Users, Volume2, X } from 'lucide-react'
 import { glyph, isLegacy, PATHS, RANKS, winScore, type Game, type Seat, type Side, type Skill, type Variant } from '../game/rules.ts'
-import { formatMove, opposite, position, replay, skillIds, spells, useSaved, levels } from '../game/table.ts'
+import { formatMove, openingSeat, opposite, position, replay, skillIds, spells, levels } from '../game/table.ts'
 import type { Stats } from '../game/storage.ts'
-import { PROTOCOL, type DiceState } from '../protocol.ts'
+import { PROTOCOL, RECONNECT_MS, TURN_MS, type DiceState } from '../protocol.ts'
 import { version } from '../../package.json'
 import { DiceSummary } from './Dice.tsx'
 import { type useRoom } from '../useRoom.ts'
 import type { Frequency } from '../game/conversation.ts'
-import { voiceUrl } from './Master.tsx'
+import { canSpeak, voiceUrl } from './Master.tsx'
 import { people, type Character } from '../appearance.ts'
 import type { Quality } from './JadeLayer.tsx'
 import { Board, Jewel } from './Board.tsx'
@@ -53,7 +53,7 @@ export function Modal({ title, children, close, wide, notice }: {
       current.style.setProperty('--view-height', viewport.height + 'px')
       current.style.setProperty('--view-top', viewport.offsetTop + 'px')
       const field = document.activeElement
-      if (field instanceof HTMLInputElement && field.closest('.lobby') && current.contains(field)) {
+      if (field instanceof HTMLInputElement && field.closest('.lobby, .profile') && current.contains(field)) {
         const rect = field.getBoundingClientRect()
         const box = current.getBoundingClientRect()
         if (rect.bottom > box.bottom - 10) current.scrollTop += rect.bottom - box.bottom + 10
@@ -136,10 +136,11 @@ export function Rules({ variant, online, legacy }: { variant: Variant, online: b
           <p>「上一局」保留最近一次結束的正式電腦對戰，包含認輸。中途重開、練習及線上對戰都不會取代它。</p>
         </>}
         <h3>線上對戰</h3>
-        <p>快速配對只會找相同玩法的對手。好友房由房主選擇玩法。要和指定朋友下棋，請建立好友房，分享房號或邀請連結。</p>
+        <p>快速配對只會找相同玩法的對手。每分鐘詢問一次，未回覆仍保留排隊。全站人數含封面和單機玩家，依匿名瀏覽器識別碼統計。好友房由房主選擇玩法。要和指定朋友下棋，請建立好友房，分享房號或邀請連結。</p>
         <p>第一局雙方各自點「開始擲骰」，兩顆骰子總點數高的一方先手。同點時雙方都要再擲一次。起手骰可在棋譜查看。原房再戰時改由雙方選先後手，同選則抽籤。</p>
         <p>從擲骰到結算都能聊天，聊天時不會暫停倒數。再戰會清空聊天。</p>
-        <p>每手限時 60 秒，逾時判負。暫時離線有 30 秒可接回，行棋倒數仍會繼續。主動離房視為認輸。對方提和時繼續落子即為婉拒。</p>
+        <p>真人對戰每手 {TURN_MS / 1000} 秒，前兩次逾時讓過一手，自己連續 3 次逾時判負。雙方分開計算，自己成功落子才歸零。讓手不計入棋步。</p>
+        <p>離線 {RECONNECT_MS / 1000} 秒未重連判負，期間行棋照常計時，先達判負條件者生效。主動離房視為認輸。對方提和時繼續落子即為婉拒。</p>
         <h3>操作提示</h3>
         <p>點己子可查看合法落點。再點同一子或按 Esc 取消。用方向鍵移動焦點，按 Enter 落子。棋譜可查看吃子、棋術與每一手的盤面。</p>
       </>}
@@ -152,7 +153,8 @@ export const defaults = {
   quality: 'auto' as Quality, dialogue: true, frequency: 'normal' as Frequency, voice: true, voiceConfigured: true, voiceLevel: 70,
   track: 'bamboo' as Track, sfxLevel: 80, musicLevel: 50,
 }
-export function Settings({ prefs, update, stats, dualStats, classicStats, variant, online, legacy, opponentId }: {
+export function Settings({ editProfile, prefs, update, stats, dualStats, classicStats, variant, online, legacy, opponentId }: {
+  editProfile: () => void
   prefs: typeof defaults, update: (s: typeof defaults) => void, stats: Stats, classicStats: Stats, variant: Variant, online: boolean,
   dualStats: Stats, legacy: boolean, opponentId: Character,
 }) {
@@ -166,10 +168,11 @@ export function Settings({ prefs, update, stats, dualStats, classicStats, varian
   const details = release + ' · ' + revisions
   const record = group === 'classic' ? classicStats : oldRules ? dualStats : stats
   const opponentName = people[opponentId][0]
-  const previewLevel = !online && prefs.dialogue && prefs.voice ? prefs.voiceLevel / 100 : 0
+  const speaking = canSpeak(prefs)
+  const previewLevel = !online && speaking ? prefs.voiceLevel / 100 : 0
   useEffect(() => setVoiceVolume(previewLevel), [previewLevel])
   useEffect(() => stopVoice, [])
-  const labels = { sound: '對局音效', music: '背景配樂', hints: '標示可走位置', motion: '動態效果', dialogue: opponentName + '對話', voice: opponentName + '語音', autoFullscreen: device + '自動全螢幕' }
+  const labels = { sound: '對局音效', music: '背景配樂', hints: '標示可走位置', motion: '動態效果', autoFullscreen: device + '自動全螢幕' }
   const toggle = (key: keyof typeof labels) =>
     <button className="option" role="switch" aria-checked={prefs[key]} onClick={() => update({ ...prefs, [key]: !prefs[key] })}>
       {labels[key]} <span className="switch"/>
@@ -188,6 +191,7 @@ export function Settings({ prefs, update, stats, dualStats, classicStats, varian
       </button>
     </div>
     <div>
+      <button className="option" aria-label="棋手身分" onClick={editProfile}>棋手身分 <span>暱稱與頭像 ›</span></button>
       {toggle('sound')}
       {volume('sfxLevel', '音效音量')}
       {toggle('music')}
@@ -212,20 +216,22 @@ export function Settings({ prefs, update, stats, dualStats, classicStats, varian
       <p className="ensemble">裝置無法顯示 3D 時，自動使用省電棋子。</p>
     </div>
     <div>
-      {!online && toggle('dialogue')}
-      {!online && prefs.dialogue && <>
-        <label>主動發言
-          <select aria-label="主動發言" value={prefs.frequency} onChange={e => update({ ...prefs, frequency: e.target.value as Frequency })}>
-            <option value="quiet">安靜</option><option value="normal">一般</option><option value="chatty">健談</option>
-          </select>
-        </label>
-        <p className="ensemble">電腦對戰時，點{opponentName}的頭像或名字就能接話。</p>
+      {!online && <>
         <div className="voice-setting">
-          {toggle('voice')}
+          <button className="option" role="switch" aria-checked={speaking} onClick={() => update({
+            ...prefs, dialogue: !speaking, voice: !speaking, voiceConfigured: true,
+            voiceLevel: prefs.voiceLevel || defaults.voiceLevel,
+          })}>電腦發言 <span className="switch"/></button>
           <button className="voice-sample" aria-label={'試聽' + opponentName} disabled={!previewLevel}
             onClick={() => playVoice(voiceUrl({ cue: 'open', index: 0, speaker: opponentId }), previewLevel)}><Volume2/>試聽</button>
         </div>
         {volume('voiceLevel', '語音音量')}
+        <label>主動發言
+          <select aria-label="主動發言" disabled={!speaking} value={prefs.frequency} onChange={e => update({ ...prefs, frequency: e.target.value as Frequency })}>
+            <option value="quiet">安靜</option><option value="normal">一般</option><option value="chatty">健談</option>
+          </select>
+        </label>
+        <p className="ensemble">{speaking ? '點' + opponentName + '的頭像或名字就能接話。' : '已關閉電腦語音、對話浮窗、回話入口與結算台詞。'}</p>
       </>}
       <h3>本機戰績</h3>
       <VariantPicker value={group} change={setGroup} label="戰績玩法"/>
@@ -266,6 +272,7 @@ export function HistoryPanel({ game, seat, dice, label, start }: {
   try { board = replay(game, ply).game }
   catch { return <p role="alert">棋譜資料不完整，無法還原這一手。</p> }
   const current = board.history.at(-1)
+  const passes = board.skips?.filter(s => s.ply === ply)
   return <>
     <div className="replay-title">
       <span>{variants[game.variant ?? 'seals']}{isLegacy(game) && '（舊版三印）'} · {label}</span>
@@ -275,7 +282,7 @@ export function HistoryPanel({ game, seat, dice, label, start }: {
       </>}
     </div>
     {dice ? <DiceSummary dice={dice} seat={seat}/> :
-      <p className="center">{(game.history[0]?.seat ?? game.turn) === seat ? '我方先手' : '對手先手'}</p>}
+      <p className="center">{openingSeat(game) === seat ? '我方先手' : '對手先手'}</p>}
     <div className="replay-board"><Board game={board} mini/></div>
     <div className="replay-controls">
       <button aria-label="回到開局" disabled={!ply} onClick={() => set(0)}><ChevronsLeft/></button>
@@ -288,6 +295,9 @@ export function HistoryPanel({ game, seat, dice, label, start }: {
     {game.result && n > 0 && <button className="jump" onClick={() => set(n)}>{finalMove ? '跳到決勝手' : '跳到最後一手'}</button>}
     {game.result && <TurningPoints game={game} jump={set} current={ply}/>}
     <p className="center">{current ? (current.seat === seat ? '我方' : '對手') + ' · ' + formatMove(current) : '開局 · 尚未翻棋'}</p>
+    {passes && passes.length > 0 && <p className="center replay-passes" aria-live="polite">
+      {ply ? '第 ' + ply + ' 手後' : '首翻前'} · {passes.map(s => (s.seat === seat ? '我方' : '對手') + '逾時讓手').join(' → ')}
+    </p>}
     {!classic && ([seat, opposite(seat)]).map(s => <div key={s} className="replay-skills">
       <b>{s === seat ? '我方' : '對手'}靈印　{board.scores[s]} / {winScore(board)}</b>
       <span>已用　{board.used[s].map(spell => spells[spell].title).join('、') || '無'}</span>
@@ -296,11 +306,11 @@ export function HistoryPanel({ game, seat, dice, label, start }: {
   </>
 }
 
-export function Lobby({ net, invite, initial, resume, playSolo }: {
+export function Lobby({ net, invite, initial, resume, playSolo, name, setName }: {
   net: Network, invite: string, initial: Variant, resume: boolean, playSolo?: (variant: Variant) => void,
+  name: string, setName: (name: string) => void,
 }) {
   const [variant, setVariant] = useState(initial)
-  const [name, setName] = useSaved('nickname', '')
   const [code, setCode] = useState(invite)
   const { copied, share } = useCopy()
   const { room, connecting, send, reconnecting } = net
@@ -314,10 +324,11 @@ export function Lobby({ net, invite, initial, resume, playSolo }: {
   if (connecting || reconnecting || room) return <div className={'wait center' + (searching ? ' searching' : '')}>
     <LoaderCircle className="spinner"/>
     {room && <p className="room-variant">{variants[room.variant]}</p>}
-    {reconnecting || connecting || !room ? <h3>{reconnecting ? '正在重新連線' : '正在連線'}</h3> : <SearchStatus key={room.code} mode={room.mode}/>}
+    {reconnecting || connecting || !room ? <h3>{reconnecting ? '正在重新連線' : '正在連線'}</h3> :
+      <SearchStatus key={room.code} room={room} clockOffset={net.clockOffset}/>}
     {searching && <>
       <div className="switch-match">
-        <button className="primary" onClick={() => {
+        <button className="secondary" onClick={() => {
           net.leave()
           send({ type: 'create', name, variant: room.variant })
         }}><Users/>改邀好友</button>
@@ -346,6 +357,6 @@ export function Lobby({ net, invite, initial, resume, playSolo }: {
       <input aria-label="房號" placeholder="輸入 6 碼房號" maxLength={6} autoComplete="off" value={code} onChange={e => setCode(e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, ''))}/>
       <button className={code.length === 6 ? 'primary' : 'secondary'} disabled={code.length !== 6} type="submit">加入房間</button>
     </form>
-    <p className="center minor">快速配對限相同玩法，加入好友房依房主設定。<br/>首局擲骰定先手，每手 60 秒。</p>
+    <p className="center minor">快速配對限相同玩法，加入好友房依房主設定。<br/>首局擲骰定先手，每手 {TURN_MS / 1000} 秒，連續 3 次逾時判負。<br/>離線 {RECONNECT_MS / 1000} 秒未重連判負。</p>
   </div>
 }

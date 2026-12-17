@@ -23,7 +23,7 @@ const files = new Map(roles.flatMap(speaker=>Object.entries(cast[speaker]).flatM
 const requests = new WeakMap()
 let browser
 
-async function visit(mobile,legacy = false,opponentId,practice) {
+async function visit(mobile,legacy = false,opponentId,practice,preferences) {
   const page = await browser.newPage({
     viewport: mobile ? {width:568,height:320} : {width:1366,height:768},
     isMobile:mobile, hasTouch:mobile, locale:'zh-TW',
@@ -35,11 +35,12 @@ async function visit(mobile,legacy = false,opponentId,practice) {
   page.on('request',request=>{
     if (new URL(request.url()).pathname.endsWith('.mp3')) requests.get(page).push(request.url())
   })
-  await page.addInitScript(({legacy,opponentId,practice})=>{
+  await page.addInitScript(({legacy,opponentId,practice,preferences})=>{
+    localStorage.setItem('mist-profile-ready','1')
     if (opponentId && !localStorage.getItem('mist-appearance-v1')) {
       localStorage.setItem('mist-appearance-v1',JSON.stringify({opponentId,avatarId:opponentId}))
       localStorage.setItem('mist-preferences',JSON.stringify({
-        music:false,sound:false,motion:false,autoFullscreen:false,quality:'low',
+        music:false,sound:false,motion:false,autoFullscreen:false,quality:'low', ...preferences,
       }))
       if (practice) sessionStorage.setItem('mist-practice-v2',JSON.stringify(practice))
     }
@@ -74,7 +75,7 @@ async function visit(mobile,legacy = false,opponentId,practice) {
       return connect.call(this,to,...args)
     }
     window.voiceLevel = () => Math.round(buses[2]?.gain.value*100)
-  },{legacy,opponentId,practice})
+  },{legacy,opponentId,practice,preferences})
   // A Pages build points at the public server even if served on loopback.
   await page.routeWebSocket(url=>!local(url),ws=>ws.close())
   await page.goto(root)
@@ -160,7 +161,7 @@ async function greet(id,mobile) {
 
 // Restore a two-piece practice position just before the player's fifth claim,
 // resignation or draw offer. Exercise the real board and result dialogue.
-async function finish(id,cue) {
+async function finish(id,cue,muted = false) {
   const practice = freshGame('easy',cue === 'lose' ? 'seals' : 'classic')
   Object.assign(practice,{opponentId:id,dice:null,opening:false})
   practice.match.deck = []
@@ -176,7 +177,7 @@ async function finish(id,cue) {
   }
   if (cue === 'draw') game.quiet = 23
   practice.match = applyAction(practice.match,{type:'move',from:31,to:30})
-  const p = await visit(true,false,id,practice)
+  const p = await visit(true,false,id,practice,muted ? {dialogue:true,voice:false,voiceConfigured:true} : undefined)
   await enter(p,'繼續對局')
   assert.equal(requests.get(p).length,0,'續局不應重新問候')
   if (cue === 'lose') {
@@ -188,6 +189,12 @@ async function finish(id,cue) {
   } else {
     await action(p,'認輸')
     await click(p,'確認認輸')
+  }
+  if (muted) {
+    await p.locator('dialog[open] .end-summary').waitFor()
+    await silent(p)
+    await p.close()
+    return
   }
   const parting = await p.locator('dialog .parting').innerText()
   const text = cast[id][cue].find(line=>parting.includes(line))
@@ -251,6 +258,38 @@ async function roll(players) {
 
 const ask = page => page.locator('.sage:visible,.sage-name:visible').first()
 const line = page => page.locator('.master-talk.line .quotation span')
+const speechSwitch = page => page.getByRole('switch',{name:'電腦發言',exact:true})
+
+async function silent(page,downloads=0) {
+  assert.equal(await page.locator('.sage,.sage-name,.master-talk,.parting').count(),0,'靜音不留互動入口、浮貼或結算台詞')
+  assert.equal(requests.get(page).length,downloads,'靜音不抓取配音')
+  assert.equal(await page.evaluate(()=>window.spoken.length),0,'靜音不播放配音')
+}
+
+async function upgradedMute(id,index) {
+  const previous = [
+    {dialogue:true, voice:false, voiceLevel:47},
+    {dialogue:false, voice:true, voiceLevel:70},
+    {dialogue:true, voice:true, voiceLevel:0},
+  ][index % 3]
+  const p = await visit(index % 2 === 1,false,id,undefined,{...previous,voiceConfigured:true})
+  await enter(p)
+  await silent(p)
+  await action(p,'對局設定')
+  const toggle = speechSwitch(p)
+  assert.equal(await toggle.getAttribute('aria-checked'),'false')
+  assert.ok(await button(p,'試聽'+people[id][0]).isDisabled())
+  await toggle.click()
+  assert.equal(await toggle.getAttribute('aria-checked'),'true')
+  assert.equal(await p.getByLabel('語音音量',{exact:true}).inputValue(),String(previous.voiceLevel || 70))
+  await click(p,'關閉')
+  await ask(p).waitFor()
+  await reloadBoard(p)
+  await ask(p).waitFor()
+  assert.equal(await line(p).count(),0,'重新開啟後不補播問候')
+  assert.equal(requests.get(p).length,0,'重新開啟跟重整都不補抓靜音期間的配音')
+  await p.close()
+}
 
 async function flipThroughNote(page, mobile) {
   const target = await page.locator('.float-note.master-talk.line').evaluate(note=>{
@@ -333,7 +372,7 @@ async function solo(classic) {
   }
   assert.deepEqual(await before(),board,'交談不改變盤面')
   await action(page,'對局設定')
-  const toggle = page.getByRole('switch',{name:'玄機子對話'})
+  const toggle = speechSwitch(page)
   const frequency = page.getByLabel('主動發言',{exact:true})
   await frequency.selectOption({label:'健談'})
   await toggle.click()
@@ -371,7 +410,7 @@ async function solo(classic) {
 async function settings() {
   const page = await visit(false,true)
   const quote = line(page)
-  const toggle = page.getByRole('switch',{name:'玄機子語音'})
+  const toggle = speechSwitch(page)
   const volume = page.getByLabel('語音音量',{exact:true})
   const preview = button(page,'試聽玄機子')
   // Keep a long greeting playing past the four-second passive subtitle.
@@ -393,7 +432,9 @@ async function settings() {
   assert.equal(await volume.inputValue(),'70')
   await volume.fill('0')
   assert.ok(await preview.isDisabled(),'音量為零時停用試聽')
+  assert.equal(await toggle.getAttribute('aria-checked'),'false')
   await volume.fill('34')
+  assert.equal(await toggle.getAttribute('aria-checked'),'true')
   await preview.click()
   await heard(page,sayings.open[0],2,34,1)
   await volume.fill('47')
@@ -408,11 +449,10 @@ async function settings() {
   assert.equal(await toggle.getAttribute('aria-checked'),'false','保留玩家主動靜音')
   assert.equal(await volume.inputValue(),'47')
   await click(page,'關閉')
-  await ask(page).click()
-  await page.locator('.master-talk .answer').first().click()
-  await quote.waitFor()
-  assert.equal(requests.get(page).length,count,'靜音時保留文字且不抓取配音')
-  assert.equal(await page.evaluate(()=>window.spoken.length),0)
+  await silent(page,count)
+  await roll([page])
+  await page.locator('main .turn').filter({hasText:'你的回合'}).waitFor()
+  await silent(page,count)
   await page.close()
   console.log('✔ 舊版偏好遷移、音樂與音效關閉時獨立試聽、語音音量及靜音保留')
 }
@@ -443,7 +483,7 @@ async function silentBrowser() {
   })
   await roll([page])
   const opener = page.locator('main .first-turn')
-  assert.equal(await opener.innerText(),'玩家開局')
+  assert.equal(await opener.innerText(),'我方回合')
   assert.ok(sayings.humanFirst.includes(await quote.innerText()),'玄機子的台詞應符合先手')
   await inspect(page,'opening-remark')
   assert.ok(await opener.evaluate(el=>{
@@ -459,7 +499,8 @@ async function silentBrowser() {
 }
 
 async function online() {
-  const pages = await Promise.all([visit(false,false,checkCast ? 'mo' : undefined),
+  // Disabling the computer must leave live player chat untouched.
+  const pages = await Promise.all([visit(false,false,checkCast ? 'mo' : undefined,undefined,{dialogue:false,voice:false,voiceConfigured:true}),
     visit(true,false,checkCast ? 'yun' : undefined)])
   await Promise.all(pages.map(async p=>{
     await enter(p,'線上對戰')
@@ -501,6 +542,9 @@ try {
   if (server) await Promise.race([once(server.stdout,'data'),once(server,'exit').then(()=>{throw Error('伺服器啟動失敗')})])
   const executablePath = process.env.CHROMIUM_PATH || ['/usr/bin/chromium','/usr/bin/google-chrome'].find(existsSync)
   browser = await chromium.launch({executablePath})
+  for (const [index,id] of roles.entries()) await upgradedMute(id,index)
+  await finish(roles[0],'lose',true)
+  console.log('✔ ' + roles.length + ' 位角色舊版靜音設定、重開不補播與靜音結算')
   if (checkCast) {
     for (const [i,id] of roles.entries()) await greet(id,i%2===1)
     console.log('✔ 十位新棋手問候、具名回應、表情復原、最近對話與重播')

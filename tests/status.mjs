@@ -34,7 +34,7 @@ const browser = await chromium.launch({ executablePath })
 const frames = new WeakMap()
 const errors = []
 const square = (p,i) => p.locator('main .square[data-at="' + i + '"]')
-const clock = (p,cls) => p.locator('main .network .' + cls)
+const clock = (p,cls) => p.locator('main ' + (cls === 'turn-limit' ? '.loss-tray .' : '.network .') + cls)
 const layouts = [[427,240],[568,320],[640,360],[844,390],[1024,768],[1366,768]]
 const shot = async (p,name) => {
   if (process.env.SHOTS) await p.screenshot({path:process.env.SHOTS + '/' + name + '.png'})
@@ -62,13 +62,15 @@ async function checkFit(p,selector) {
     const r = el.getBoundingClientRect()
     const bounds = document.querySelector('main .grid').getBoundingClientRect()
     const inside = r.x >= 0 && r.y >= 0 && r.right <= innerWidth+.5 && r.bottom <= innerHeight+.5
-    const clear = r.right <= bounds.left || r.x >= bounds.right
+    const clear = r.right <= bounds.left || r.x >= bounds.right || r.top >= bounds.bottom - 1
     return {name:el.className, visible:r.width>0 && r.height>0 && inside && clear,
-      clipped:el.scrollWidth>el.clientWidth+1, top:r.top, bottom:r.bottom}
+      clipped:el.scrollWidth>el.clientWidth+1, top:r.top, bottom:r.bottom, left:r.left, right:r.right}
   }))
   for (const r of rects) assert.ok(r.visible && !r.clipped,JSON.stringify([p.viewportSize(),r]))
-  const rows = rects.sort((a,b)=>a.top-b.top)
-  for (let i=1;i<rows.length;i++) assert.ok(rows[i-1].bottom <= rows[i].top+1,JSON.stringify(rows))
+  for (const [i,r] of rects.entries()) for (const previous of rects.slice(0,i)) {
+    assert.ok(previous.bottom <= r.top+1 || previous.top >= r.bottom-1 ||
+      previous.right <= r.left+1 || previous.left >= r.right-1, JSON.stringify([p.viewportSize(),previous,r]))
+  }
 }
 
 async function privateRoom(play) {
@@ -92,6 +94,8 @@ async function privateRoom(play) {
 
   // Red captures a pawn and the first seal in one diagonal step. The following
   // three claims leave A1 empty, reachable from B1 and (in one case) A2.
+  await turn(host)
+  assert.equal(frames.get(host).deadline,now+25000)
   await move(host,[9])
   await move(guest,[0])
   await guest.locator('.first-turn').waitFor({state:'hidden'})
@@ -151,7 +155,7 @@ async function privateRoom(play) {
   assert.equal(frames.get(guest).deadline,deadline)
   assert.equal(frames.get(guest).players[0].reconnectUntil,now+RECONNECT_MS)
   await mine.filter({hasText:/我方行棋\s*(10|9)s/}).waitFor()
-  assert.match(await reconnect.innerText(),/對手重連\s*(30|29)s/)
+  assert.match(await reconnect.innerText(),/對手重連\s*(60|59)s/)
   assert.equal(await mine.getAttribute('data-first'),'true')
   assert.equal(await reconnect.getAttribute('data-first'),'false')
   for (const [width,height] of layouts) {
@@ -160,42 +164,118 @@ async function privateRoom(play) {
     const status = '.top .player,.last-move,.turn-limit,.reconnect,.winning-route,.four-seals,.current-seal strong'
     assert.equal(await guest.locator(status).count(),6)
     await checkFit(guest,status)
-    assert.equal(await guest.locator('.network .clock:visible').count(),2)
+    assert.equal(await guest.locator('.network .clock:visible, .loss-tray .clock:visible').count(),2)
+    const centre = await mine.boundingBox()
+    const tray = await guest.locator('main .loss-tray').boundingBox()
+    assert.ok(Math.abs(centre.x + centre.width/2 - tray.x - tray.width/2) < 2)
     assert.equal(await guest.locator('main .turn:visible').innerText(),'你的回合')
     assert.deepEqual(await guest.locator('.seal-meter b:visible').allTextContents(),['4/5','0/5'])
-    assert.equal(await guest.locator('main .lost-slots > span:visible').count(),32)
+    assert.equal(await guest.locator('main .lost-stone:visible').count(),game.history.filter(move=>move.captured).length)
     assert.equal(await square(guest,28).getAttribute('aria-disabled'),'false')
   }
 
+  await guest.setViewportSize({width:844,height:390})
   if (play) {
-    await guest.setViewportSize({width:844,height:390})
     await square(guest,28).click()
     await mine.filter({hasText:'對手行棋'}).waitFor()
     assert.equal(frames.get(guest).deadline,now+TURN_MS)
     assert.equal(frames.get(guest).players[0].reconnectUntil,now+RECONNECT_MS)
-    assert.equal(await reconnect.getAttribute('data-first'),'true')
+    assert.equal(await reconnect.getAttribute('data-first'),'false')
     assert.equal(await marked.count(),0)
     await shot(guest,'two-clocks-after-turn')
-    now += RECONNECT_MS
-  } else now = deadline
-
-  const end = guest.locator('.end-reason')
-  const cause = play ? '斷線逾時' : '行棋逾時'
-  await end.waitFor()
-  assert.equal(await end.innerText(),(play?'對手':'我方')+cause)
-  const result = frames.get(guest).game.result
-  assert.deepEqual(result,play ? {winner:1,reason:'disconnect'} : {winner:0,reason:'timeout'})
+  }
+  const first = frames.get(guest)
+  const limit = first.players[0].reconnectUntil
+  // The host is offline. If neither player acts, each player's first
+  // timeout skips one turn, without disturbing the board or the grace period.
+  for (let n=1;n<=2;++n) {
+    now = frames.get(guest).deadline
+    await guest.locator('.timeout-count').nth(n-1).waitFor()
+    const state = frames.get(guest)
+    assert.equal(state.players[0].reconnectUntil,limit)
+    assert.deepEqual(state.game.history,first.game.history)
+    assert.equal(state.deadline,now+25000)
+    assert.equal(state.game.skips.length,n)
+    assert.equal(await guest.locator('.rival-path,.rival-frame').count(),0)
+  }
+  assert.deepEqual(frames.get(guest).timeouts,[1,1])
+  assert.equal(await reconnect.getAttribute('data-first'),String(play))
+  await shot(guest,'two-clocks-skips-'+play)
+  now = limit
+  await guest.locator('.end-reason').waitFor()
+  assert.equal(await guest.locator('.end-reason').innerText(),'對手離線 60 秒未重連')
+  assert.deepEqual(frames.get(guest).game.result,{winner:1,reason:'disconnect'})
   await host.goto(origin)
   await host.locator('.end-reason').waitFor()
-  assert.equal(await host.locator('.end-reason').innerText(),(play?'我方':'對手')+cause)
+  assert.equal(await host.locator('.end-reason').innerText(),'我方離線 60 秒未重連')
   assert.deepEqual(frames.get(host).game,frames.get(guest).game)
   await Promise.all([host,guest].map(p=>p.close()))
-  console.log('✔ 私房故障測試（不計對局）', play?'及時落子':'未落子',cause,'兩端一致')
+  console.log('✔ 私房離線',play?'及時落子':'不落子','兩次讓手後，60 秒未回判負，兩端一致')
+}
+
+async function timeoutRoom() {
+  const a = await client('/')
+  await click(a,'建立好友房')
+  const b = await client('/?room='+await a.locator('.code').innerText())
+  const both = f=>Promise.all([a,b].map(f))
+  await click(b,'加入房間')
+  await click(a,'開始擲骰')
+  await a.locator('.dice-side[data-total="12"]').waitFor()
+  await click(b,'開始擲骰')
+  await b.locator('.dice-side[data-total="2"]').waitFor()
+  now += DICE_MS
+  await both(p=>clock(p,'turn-limit').waitFor())
+  async function expire(seat,count) {
+    const board = frames.get(a).game
+    assert.equal(board.turn,seat)
+    now = frames.get(a).deadline
+    if (count === 3) return
+    await both(async p=>{
+      await p.locator('main .'+(p===[a,b][seat]?'bottom':'top')+' .timeout-count',{hasText:'逾時'+count+'/3'}).waitFor()
+      const state = frames.get(p)
+      assert.equal(state.timeouts[seat],count)
+      assert.equal(state.game.turn,1-seat)
+      assert.deepEqual(state.game.board,board.board)
+      assert.deepEqual(state.game.history,board.history)
+      assert.equal(state.deadline,now+25000)
+      await p.locator('.first-turn',{hasText:p===[a,b][seat]?'對方回合':'我方回合'}).waitFor()
+    })
+  }
+  await expire(0,1)
+  await expire(1,1)
+  await expire(0,2)
+  await expire(1,2)
+  await a.reload()
+  await clock(a,'turn-limit').waitFor()
+  assert.deepEqual(frames.get(a).timeouts,[2,2])
+  for (const [width,height] of layouts) {
+    await a.setViewportSize({width,height})
+    await checkFit(a,'.top .player,.bottom .player,.turn-limit')
+    assert.equal(await a.locator('.timeout-count:visible').count(),2)
+    await shot(a,'two-strikes-'+width)
+  }
+  await square(a,9).click()
+  await b.locator('.self.active').waitFor()
+  assert.deepEqual(frames.get(b).timeouts,[0,2])
+  assert.equal(frames.get(b).game.history.length,1)
+  await expire(1,3)
+  await both(async p=>{
+    await p.locator('.end-reason').waitFor()
+    assert.equal(await p.locator('.end-reason').innerText(),(p===a?'對手':'我方')+'連續 3 次行棋逾時')
+    assert.deepEqual(frames.get(p).game.result,{winner:0,reason:'timeout'})
+    await click(p,'回看棋譜')
+    assert.equal(await p.getByRole('alert').count(),0)
+    await p.locator('.replay-board').waitFor()
+    await click(p,'回到開局')
+    assert.match(await p.locator('dialog').innerText(),/逾時/)
+  })
+  await both(p=>p.close())
+  console.log('✔ 每方分開累計，重整後保留、落子清零、第三次逾時判負、棋譜可查')
 }
 
 try {
-  await privateRoom(true)
-  await privateRoom(false)
+  await timeoutRoom()
+  for (const play of [true,false]) await privateRoom(play)
   assert.deepEqual(errors,[])
 } finally {
   await browser.close()

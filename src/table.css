@@ -221,7 +221,8 @@ main { display:flex; flex:1; flex-direction:column; align-items:center; justify-
 .tier i { font:normal .58em/1 sans-serif; letter-spacing:.02em }
 .lost-stone {
   display:grid; place-items:center; width:var(--lost); height:var(--lost); border-radius:50%;
-  font:700 calc(var(--lost) * .76)/1 var(--brush); text-shadow:none;
+  /* The face sits slightly above the centre of the rendered jade rim. */
+  font:700 calc(var(--lost) * .5)/1 var(--brush); padding-bottom:calc(var(--lost) * .08); text-shadow:none;
   background:center/100% no-repeat; letter-spacing:0; color:#101e21;
 }
 .lost-stone.red { background-image:url('/art/jade-render-red.webp'); color:#a2130e }

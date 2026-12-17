@@ -19,8 +19,8 @@ test('遊戲結果由原因決定，認輸、計時、和局不會因印分改�
   assert.equal(resultTitle(g.result,0),'勝利')
   assert.equal(resultText(g.result,0,g),'對手認輸')
   assert.equal(resultTitle(g.result,1),'落敗')
-  assert.equal(resultText({winner:0,reason:'timeout'},1,g),'我方行棋逾時')
-  assert.equal(resultText({winner:0,reason:'disconnect'},0,g),'對手斷線逾時')
+  assert.equal(resultText({winner:0,reason:'timeout'},1,g),'我方連續 3 次行棋逾時')
+  assert.equal(resultText({winner:0,reason:'disconnect'},0,g),'對手離線 60 秒未重連')
   assert.equal(instantFinish(g),undefined)
 })
 

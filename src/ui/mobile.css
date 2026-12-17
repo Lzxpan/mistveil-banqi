@@ -26,7 +26,7 @@ main.match {
   --grid:calc(.85 * min(100cqw - var(--left) - var(--right) - 16px, 200cqh - 32px - 2 * var(--banner,0px)));
   --board:calc(var(--grid) + 16px);
   --name:clamp(15px,min(2.25cqw,4.4cqh),32px);
-  --portrait:clamp(34px,min(10cqh,8.3cqw),112px);
+  --portrait:clamp(34px,min(23cqh,calc((100cqw - var(--board)) * .37)),190px);
   --rail:clamp(31px,9.4cqh,84px);
   --space:clamp(2px,1cqh,12px);
   --wash:linear-gradient(90deg,#04232796,#052528c9);
@@ -84,27 +84,64 @@ main.match {
 }
 .difficulty-picker button:disabled[aria-pressed=false] { opacity:.55 }
 .loss-tray {
-  --lost:min(5.35cqw,calc(35cqh - 1px),72px);
-  width:100%; display:grid; grid-template-columns:repeat(2,1fr);
-  align-items:center; position:relative; margin-top:min(4cqh,8px);
+  --gap:clamp(1px,min(.4cqw,2cqh),5px);
+  --title:clamp(18px,min(6.5cqw,27cqh),52px);
+  --time:min(28cqw,calc(5.5 * var(--title)));
+  --half:calc(50cqw - 2 * var(--gap));
+  --space-y:calc(100cqh - var(--title) - 3 * var(--gap));
+  width:100%; height:100%; display:grid; grid-template-columns:repeat(2,minmax(0,1fr));
+  padding-block:var(--gap); position:relative;
 }
 .loss-tray::after {
-  content:''; position:absolute; inset:0 auto 0 50%; width:1px;
+  content:''; position:absolute; inset:calc(var(--title) + var(--gap)) auto 0 50%; width:1px;
   background:linear-gradient(transparent,#d3bc82aa 28% 72%,transparent);
 }
-.losses { display:grid; justify-items:center; gap:clamp(2px,4cqh,12px) }
+.losses {
+  display:grid; grid-template-rows:var(--title) minmax(0,1fr);
+  gap:var(--gap); justify-items:center; align-items:center;
+}
 .loss-title {
-  display:flex; align-items:center; gap:.6em; white-space:nowrap; color:#ffebc6;
-  font:600 clamp(12px,min(3.2cqw,16cqh),24px)/1.25 var(--serif); letter-spacing:.05em; text-shadow:0 1px 4px #052126;
+  display:flex; align-items:center; gap:.48em; white-space:nowrap; color:#ffebc6;
+  font:600 clamp(11px,min(3cqw,calc(.75 * var(--title))),25px)/1.2 var(--serif);
+  letter-spacing:.04em; text-shadow:0 1px 4px #052126;
 }
 .loss-title b { font:600 1em/1 Georgia,serif; letter-spacing:.02em; color:var(--aqua) }
 .loss-title .camp { font:500 .9em/1.2 sans-serif; padding:.04em .32em; letter-spacing:0 }
-.lost-slots { display:grid; grid-template-columns:repeat(8,var(--lost)); gap:min(.46cqw,1.8cqh,9px) }
-.lost-slots > span {
-  width:var(--lost); height:var(--lost); border-radius:50%;
-  background:radial-gradient(circle at 65% 70%,#1a474433,#00171961);
-  box-shadow:inset 0 0 0 1px #b5dfbc35,inset 0 2px 4px #00191466,0 1px #ffdc881a;
+.loss-tray:has(.turn-limit) .loss-title { margin-right:calc(var(--time) / 2) }
+.loss-tray:has(.turn-limit) .self .loss-title { margin:0 0 0 calc(var(--time) / 2) }
+.loss-tray .turn-limit {
+  position:absolute; left:50%; transform:translateX(-50%); top:var(--gap);
+  width:var(--time); height:var(--title); display:flex; gap:.4em; white-space:nowrap;
+  align-items:center; justify-content:center; font:700 min(3.2cqw,calc(var(--title) * .58))/1 var(--serif);
+  background:#052a2d; color:#e0f5ef; border:1px solid #82c8b585; border-radius:1em; text-shadow:0 1px 3px #021614;
 }
+.loss-tray .turn-limit[data-first=true] { background:#70411e; border-color:#ffda90; color:#ffedc8 }
+.loss-tray .clock { font-size:1.35em; font-variant-numeric:tabular-nums; color:#ffe08e }
+.loss-tray .clock svg { display:none }
+.loss-tray .turn-limit[data-strikes="2"],.loss-tray .turn-limit:has(.urgent) { background:#772f19; border-color:#ffb980 }
+.loss-tray .turn-limit:has(.critical) { background:#a41d15; border-color:#ffde8d; box-shadow:0 0 8px #f4512973 }
+.loss-tray .clock.urgent { color:#fff7ec }
+/* Pick the larger diameter achievable in one or two rows. Flex wraps only
+   when necessary. No empty slots, layout reads or JS resize handlers. */
+.lost-slots {
+  --one:min(var(--space-y),calc((var(--half) + var(--gap)) / var(--count) - var(--gap)));
+  --two:min(calc((var(--space-y) - var(--gap)) / 2),calc((var(--half) + var(--gap)) / var(--columns) - var(--gap)));
+  --best:min(11cqw,96px,max(var(--one),var(--two)));
+  /* Prefer one row when it keeps at least 85% of the best diameter.
+     Spread the switch across <0.1px to avoid relying on CSS sign(). */
+  --wrap:calc((.85 * var(--best) - var(--one)) * 1000);
+  --lost:calc(min(var(--best),max(var(--one),var(--wrap))) - .1px);
+  width:var(--half); display:flex; flex-wrap:wrap; justify-content:center;
+  align-items:center; gap:var(--gap);
+}
+.lost-row { display:flex; gap:var(--gap); flex:none }
+.lost-slots:empty::before {
+  content:''; width:72%; height:1px; background:linear-gradient(90deg,transparent,#d3bc8280,transparent);
+}
+.loss-tray:not(:has(.lost-stone)) .loss-title { grid-row:1/3 }
+.loss-tray:not(:has(.lost-stone)) .lost-slots { display:none }
+.loss-tray:not(:has(.lost-stone)) .turn-limit { top:calc((100% - var(--title)) / 2) }
+.loss-tray:not(:has(.lost-stone))::after { display:none }
 .lost-stone.recent { animation:arrive .22s ease-out }
 @keyframes arrive { from { opacity:.2; transform:scale(.8) } }
 @container (height < 110px) {
@@ -112,12 +149,8 @@ main.match {
   .difficulty-picker strong { grid-column:auto; font-size:clamp(12px,2.6cqw,20px) }
   .difficulty-picker strong::before,.difficulty-picker strong::after { display:none }
   .difficulty-picker button { height:min(70cqh,54px); font-size:clamp(14px,3cqw,22px) }
-  .loss-tray { --lost:min(5.35cqw,calc((100cqh - 32px) / 2)) }
-  .losses { gap:2px }
 }
 @container (height < 66px) {
-  .loss-tray { --lost:min(5.2cqw,calc((100cqh - 24px) / 2)) }
-  .lost-slots { row-gap:1px }
   .loss-title { font-size:11px }
 }
 @container (width < 410px) {
@@ -127,6 +160,7 @@ main.match {
   .difficulty-picker svg { right:3%; width:.8em }
   .difficulty-picker i { font-size:6px }
   .loss-title { letter-spacing:0; gap:4px; font-size:11px }
+  .loss-tray:has(.turn-limit) .camp { display:none }
 }
 @container (width < 410px) and (height < 60px) {
   .difficulty-picker strong { display:none }
@@ -144,7 +178,7 @@ main.match {
 .match .bottom { grid-area:1/3/3/4; background:linear-gradient(270deg,#04232796,#052528c9) }
 .match [data-opening=true] .row { justify-content:space-evenly }
 .match .player {
-  width:100%; max-width:222px; flex:none; flex-direction:column; gap:var(--space); position:relative;
+  width:100%; max-width:222px; flex:0 1 auto; min-height:0; flex-direction:column; gap:var(--space); position:relative;
   padding:calc(var(--name) * 1.6 + var(--space)) 0 0; align-items:center;
 }
 .match .turn {
@@ -155,13 +189,34 @@ main.match {
 }
 .match .turn.mine { background:linear-gradient(90deg,transparent,#13796a,transparent); border-color:#69efd8; color:#cbfff6 }
 .match [data-opening=true] .turn { font-size:calc(var(--name) * .88) }
-.match .player .portrait { width:var(--portrait); padding:clamp(2px,.4cqh,4px) }
+.match .player .portrait {
+  width:auto; height:var(--portrait); flex:0 1 auto; min-height:var(--portrait-min,34px);
+  padding:clamp(2px,.4cqh,4px);
+}
+.match .player .identity { flex:none }
+.match .active .turn { border-radius:2px }
+.match .top:has(.player.active) { background:linear-gradient(#73461345,transparent 60%),var(--wash) }
+.match .bottom:has(.player.active) { background:linear-gradient(#12716159,transparent 60%),linear-gradient(270deg,#04232796,#052528c9) }
 .match .portrait i { border-width:1px }
 .match .identity, .match .who { width:100%; flex-direction:column; align-items:center; gap:calc(var(--space)*.7) }
 .match .who strong { max-width:100%; font-size:var(--name); line-height:1.25; letter-spacing:.04em }
+.match .who strong[data-long=true] {
+  font-size:clamp(11px,min(var(--name),calc((100cqw - var(--board) - 4 * var(--space)) / 12.5)),26px);
+  white-space:normal; overflow-wrap:anywhere; text-wrap:balance; line-height:1.35; letter-spacing:0; padding-block:1px;
+}
 .match .who :is(.camp,.tier) {
   font-size:clamp(12px,calc(var(--name)*.76),21px); line-height:1.3; padding:0 .4em; gap:2px;
 }
+/* Keep both timeout counts readable alongside the player badges. */
+.match .who:has(.timeout-count) {
+  display:grid; grid-template-columns:auto auto; gap:2px; justify-content:center; justify-items:center;
+}
+.match .who:has(.timeout-count) strong,.match .who:not(:has(.camp)) .timeout-count { grid-column:1/-1 }
+.match .who .timeout-count {
+  font-size:clamp(11px,2cqh,18px); line-height:1.4; font-variant-numeric:tabular-nums;
+  color:#ffe2a3; background:#643319; border-radius:3px; padding-inline:.2em;
+}
+.match .timeout-count[data-strikes="2"] { color:#fff1df; background:#9a3121 }
 .match .who .tier { height:1.84em; font-size:clamp(14px,min(1.75cqw,3.4cqh),26px); max-width:100% }
 .match .queued { font-size:clamp(11px,2cqh,17px); line-height:1.12; color:var(--gold) }
 .match .scores { gap:4px; letter-spacing:0; font-size:clamp(14px,min(1.5cqw,3cqh),24px) }
@@ -292,17 +347,18 @@ main.match .table > :is(.master-talk,.threat-list) {
   .match .rival-skills button { min-height:27px }
 }
 @container (height < 360px) {
-  .match > .table { --right:88px; --rail:30px; --portrait:31px; --name:14px; --space:2px }
+  .match > .table { --right:88px; --rail:30px; --portrait-min:31px; --name:14px; --space:2px }
   .match .player { padding-top:23px; gap:2px }
   .match .turn { height:20px }
   .match .identity, .match .who { gap:1px }
   .match .who .tier { height:21px }
-  .match .self .who { flex-flow:row nowrap; justify-content:center; gap:2px }
+  .match .self .who:not(:has([data-long=true])) { flex-flow:row nowrap; justify-content:center; gap:2px }
   .match .spells { gap:2px }
   .rail-tools > button,.phone-tools button { min-height:28px }
 }
 @container (height < 320px) {
-  .match > .table { --rail:25px; --portrait:27px; --name:13px }
+  .match > .table { --rail:25px; --portrait-min:27px; --name:13px }
+  .match .player { flex:none; --portrait:var(--portrait-min) }
   .match .row {
     overflow:auto; scrollbar-width:none; justify-content:safe center;
     overscroll-behavior:contain;
@@ -312,6 +368,8 @@ main.match .table > :is(.master-talk,.threat-list) {
 @container (height < 280px) {
   .match .who .tier { height:18px; font-size:12px }
   .match .who .camp { font-size:11px }
+  .match .who:has(.timeout-count) :is(.camp,.timeout-count) { font-size:10px; padding-inline:0 }
+  .match .who:has(.timeout-count) { column-gap:1px }
   .match .rival-skills button { min-height:21px }
   .match .player { gap:1px; padding-top:20px }
   .match .rail-tools button { min-height:24px }
@@ -320,11 +378,12 @@ main.match .table > :is(.master-talk,.threat-list) {
   .match .spell b { font-size:13px }
   .match .last-move,.match .winning-route,.match .network [role=timer] { padding-block:0; font-size:11px }
   /* Keep both deadlines and the fifth-seal route in view on a 720p/3x screen. */
-  .match .top:has(.network) .player {
+  .match :is(.top:has(.network),.bottom:has([data-long=true],.timeout-count)) .player {
     display:grid; grid-template-columns:auto minmax(0,1fr); justify-items:center;
   }
-  .match .top:has(.network) .identity { display:contents }
-  .match .top:has(.network) :is(.scores,.rival-skills,.material) { grid-column:1/-1 }
+  .match :is(.top:has(.network),.bottom:has([data-long=true],.timeout-count)) .identity { display:contents }
+  .match :is(.top:has(.network),.bottom) .who strong[data-long=true] { font-size:10px }
+  .match :is(.top:has(.network),.bottom:has([data-long=true],.timeout-count)) :is(.scores,.rival-skills,.material) { grid-column:1/-1 }
 }
 @container (width < 680px) {
   .match .tier svg { display:none }

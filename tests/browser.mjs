@@ -39,6 +39,7 @@ async function newPage(width, height, path = '/') {
   })
   page.on('pageerror',e => errors.push(e.message))
   page.on('console',m => { if (m.type()==='error') errors.push(m.text()) })
+  await page.addInitScript(() => localStorage.setItem('mist-profile-ready','1'))
   if (path.startsWith('/?room=')) await page.addInitScript(() => {
     if (!localStorage.getItem('mist-appearance-v1')) {
       localStorage.setItem('mist-appearance-v1', JSON.stringify({ avatarId: 'tuan', background:'sky' }))
@@ -221,7 +222,7 @@ async function rematchOrder(a, b) {
 async function checkOpening(a,b,first) {
   await Promise.all([a,b].map(async page => {
     await modal(page).waitFor({state:'hidden'})
-    await page.locator('.network .clock').waitFor()
+    await page.locator('.loss-tray .clock').waitFor()
   }))
   const host = latest.get(a)
   const guest = latest.get(b)
@@ -399,7 +400,7 @@ try {
   await Promise.all([a,b].map(p=>closeChat(p)))
   await unread.waitFor({state:'hidden'})
   await reloadBoard(b)
-  await b.locator('.network .clock').waitFor()
+  await b.locator('.loss-tray .clock').waitFor()
   await openChat(b)
   for (const text of [greeting, answer, inGame]) await readMessage(b,text)
   await closeChat(b)

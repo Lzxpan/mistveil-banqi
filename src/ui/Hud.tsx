@@ -1,4 +1,4 @@
-import { memo, useLayoutEffect, useRef } from 'react'
+import { memo, useLayoutEffect, useRef, type CSSProperties, type ReactNode } from 'react'
 import { Check, ChevronDown } from 'lucide-react'
 import type { Difficulty } from '../game/ai.ts'
 import { formatMove, levels, position, sideName, spells } from '../game/table.ts'
@@ -58,8 +58,18 @@ export function ThreatButton({ game, lines, expanded, selected, toggle }: {
   </button>
 }
 
+export function LossTray({ history, sides, seat, timer }: {
+  history: MoveRecord[], sides: Game['sides'], seat: Seat, timer: ReactNode
+}) {
+  return <div className="loss-tray">
+    <Losses history={history} side={sides[1 - seat]} self={false}/>
+    {timer}
+    <Losses history={history} side={sides[seat]} self/>
+  </div>
+}
+
 // Rebuilding the tray from public captures keeps the order after reconnect or reload.
-export const Losses = memo(function Losses({ history, side, self }: {
+const Losses = memo(function Losses({ history, side, self }: {
   history: MoveRecord[], side: Side | null, self: boolean
 }) {
   const previous = useRef(history.length)
@@ -67,19 +77,21 @@ export const Losses = memo(function Losses({ history, side, self }: {
   useLayoutEffect(() => { previous.current = history.length }, [history])
   const lost = history.flatMap(({ captured }, ply) =>
     captured && captured.side === side ? [{ piece: captured, ply }] : [])
+  // Keep both halves intact when the available width calls for two rows.
+  const columns = Math.ceil(lost.length / 2)
   return <div className={'losses' + (self ? ' self' : '')} role="group"
     aria-label={(self ? '我方' : '對手') + '被吃掉 ' + lost.length + ' 枚' + (lost.length ? '，' + lost.map(({piece}) => glyph(piece)).join('、') : '')}>
     <div className="loss-title" aria-hidden="true">
       {side && <span className={'camp ' + side}>{side === 'red' ? '紅方' : '黑方'}</span>}
       {self ? '我方' : '對手'}損子 <b>{lost.length}/16</b>
     </div>
-    <div className="lost-slots" aria-hidden="true">
-      {Array.from({length: 16}, (_, i) => {
-        const item = lost[i]
-        return <span key={i}>{item &&
-          <span key={item.ply} className={'lost-stone ' + side + (item.ply === newest ? ' recent' : '')}>{glyph(item.piece)}</span>}
-        </span>
-      })}
+    <div className="lost-slots" aria-hidden="true" style={{
+      '--count': Math.max(1, lost.length), '--columns': Math.max(1, columns),
+    } as CSSProperties}>
+      {[lost.slice(0, columns), lost.slice(columns)].map((row, index) => row.length > 0 &&
+        <span className="lost-row" key={index}>{row.map(({ piece, ply }) =>
+          <span key={ply} className={'lost-stone ' + side + (ply === newest ? ' recent' : '')}>{glyph(piece)}</span>)}
+        </span>)}
     </div>
   </div>
 })

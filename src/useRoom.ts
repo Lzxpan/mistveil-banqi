@@ -1,6 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { readAppearance } from './appearance.ts'
-import { PROTOCOL, isAvatarId, type AvatarId, type ChatMessage, type ClientMessage, type RoomState, type ServerMessage } from './protocol.ts'
+import { announcePresence, getBrowserId, presenceChanged, publishQueueStats, roomUrl, watchPresence } from './presence.ts'
+import { PROTOCOL, isAvatarId, turnIndex, type AvatarId, type ChatMessage, type ClientMessage, type RoomState, type ServerMessage } from './protocol.ts'
+
+export { useQueueStats } from './presence.ts'
 
 type Entry = Extract<ClientMessage, { type: 'create' | 'match' | 'join' | 'resume' }>
 type Resume = Extract<Entry, { type: 'resume' }>
@@ -42,6 +45,10 @@ export function useRoom(notify: (text: string) => void) {
   useEffect(() => { showNotice.current = notify }, [notify])
   const send = useCallback((message: ClientMessage) => commands.current?.send(message), [])
   const leave = useCallback(() => commands.current?.leave(), [])
+  const passive = !view.room && !view.connecting
+  useEffect(() => {
+    if (passive) return watchPresence(remote)
+  }, [passive])
 
   useEffect(() => {
     const alertPlayer = (message: string) => showNotice.current(message)
@@ -64,12 +71,14 @@ export function useRoom(notify: (text: string) => void) {
 
     function appearanceChanged(event: StorageEvent) {
       if (event.key === 'mist-appearance-v1') syncAvatar()
+      if (socket && ready && presenceChanged(event)) announcePresence(socket)
     }
 
     // Disarm callbacks first. A late close from the previous socket must not
     // overwrite a newer seat or start another reconnect loop.
     function disconnect(voluntary = false) {
       window.clearTimeout(timer)
+      publishQueueStats(null)
       const ws = socket
       socket = null
       ready = false
@@ -107,12 +116,15 @@ export function useRoom(notify: (text: string) => void) {
 
     function connect(entry: Entry, started = performance.now()) {
       window.clearTimeout(timer)
+      if (window.location.protocol === 'file:') {
+        reset()
+        alertPlayer('請從遊戲網站開啟線上對戰。')
+        return
+      }
       setView(prev => ({ ...prev, connecting: !prev.room, reconnecting: entry.type === 'resume' }))
-      const url = new URL('/ws', remote || window.location.href)
-      url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:'
       let ws: WebSocket
       try {
-        ws = new WebSocket(url)
+        ws = new WebSocket(roomUrl(remote))
       } catch {
         reset()
         alertPlayer('無法建立連線，請確認網站支援線上對戰。')
@@ -137,7 +149,7 @@ export function useRoom(notify: (text: string) => void) {
         opened = true
         if (socket !== ws) return
         sentAvatar = selectedAvatar()
-        ws.send(JSON.stringify({ ...entry, avatarId: sentAvatar, version: PROTOCOL }))
+        ws.send(JSON.stringify({ ...entry, avatarId: sentAvatar, version: PROTOCOL, browserId: getBrowserId() }))
       }
       ws.onclose = ws.onerror = lost
       ws.onmessage = event => {
@@ -145,7 +157,7 @@ export function useRoom(notify: (text: string) => void) {
         let msg: ServerMessage
         try {
           msg = JSON.parse(event.data)
-          if (!msg || !['left', 'error', 'state', 'chat'].includes(msg.type)) throw new Error('Unknown message')
+          if (!msg || !['left', 'error', 'state', 'chat', 'queueStats'].includes(msg.type)) throw new Error('Unknown message')
         } catch {
           reset()
           alertPlayer('對戰伺服器回應異常，請重新連線。')
@@ -158,6 +170,8 @@ export function useRoom(notify: (text: string) => void) {
           pending = undefined
           if (!ready) reset()
           alertPlayer(msg.message)
+        } else if (msg.type === 'queueStats') {
+          if (ready && session?.code === msg.code) publishQueueStats(msg)
         } else if (msg.type === 'chat') {
           setView(prev => {
             const room = prev.room
@@ -166,7 +180,8 @@ export function useRoom(notify: (text: string) => void) {
           })
         } else if (msg.type === 'state') {
           window.clearTimeout(timer)
-          if (pending && (pending.round !== msg.round || pending.ply !== msg.game?.history.length || msg.game.result)) pending = undefined
+          if (msg.queueStartedAt == null) publishQueueStats(null)
+          if (pending && (!msg.game || pending.round !== msg.round || pending.ply !== turnIndex(msg.game) || msg.game.result)) pending = undefined
           if (!ready) {
             ready = true
             syncAvatar() // The selection can change while the room is opening.

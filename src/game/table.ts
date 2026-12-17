@@ -76,10 +76,15 @@ export function useSaved<T>(key: string, initial: T) {
   return [state, set] as const
 }
 
+export function openingSeat(game: Game): Seat {
+  const firstSkip = game.skips?.[0]
+  return firstSkip?.ply === 0 ? firstSkip.seat : game.history[0]?.seat ?? game.turn
+}
+
 // Replay using the public log only. Fill in the unknown multiset to preserve
 // legal end states, then append actual draws in reverse chronological order.
 export function replay(game: Game, ply: number): Match {
-  const match = createMatch(game.history[0]?.seat ?? game.turn, () => 0, game.variant, isLegacy(game) ? 'dual3' : 'single5')
+  const match = createMatch(openingSeat(game), () => 0, game.variant, isLegacy(game) ? 'dual3' : 'single5')
   if (!game.ruleset) delete match.game.ruleset
   if (game.ruleset === 'single5') {
     const [initial, ...rest] = sealTrail(game)
@@ -94,7 +99,24 @@ export function replay(game: Game, ply: number): Match {
   match.deck.push(...draws.reverse())
   // A missing or inconsistent old placement must never produce a new draw.
   const missing = (): never => { throw new Error('找不到這一步的換印紀錄') }
-  const frame = game.history.slice(0, ply).reduce((prev, record) => applyAction(prev, record.action, missing), match)
+  // A frame includes all passes after its move and before the next one.
+  // These change only the active seat, even before the very first flip.
+  const skips = game.skips ?? []
+  const end = Math.min(ply, game.history.length)
+  let frame = match
+  let passed = 0
+  for (let i = 0; i <= end; i++) {
+    while (skips[passed]?.ply === i) {
+      if (frame.game.turn !== skips[passed].seat || frame.game.result) throw new Error('逾時讓手紀錄不符')
+      frame.game.turn = opposite(frame.game.turn)
+      passed++
+    }
+    if (i === end) break
+    const record = game.history[i]
+    if (record.seat !== frame.game.turn) throw new Error('行棋順序不符')
+    frame = applyAction(frame, record.action, missing)
+  }
+  if (passed) frame.game.skips = skips.slice(0, passed)
   // Resignation and other external results do not add a move.
   if (ply >= game.history.length) frame.game.result = game.result
   return frame

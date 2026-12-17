@@ -1,9 +1,9 @@
 import { randomBytes, randomInt } from 'node:crypto'
 import { WebSocket, type WebSocketServer } from 'ws'
 import { diceLeader, endOfRoll } from '../src/game/dice.ts'
-import { applyAction, createMatch, type Match, type Result, type SealPolicy, type Seat, type Variant } from '../src/game/rules.ts'
+import { applyAction, createMatch, legalActions, type Match, type Result, type SealPolicy, type Seat, type Variant } from '../src/game/rules.ts'
 import {
-  DICE_MS, PROTOCOL, RECONNECT_MS, ROOM_ALPHABET, TURN_MS, isAvatarId, type AvatarId,
+  DICE_MS, PROTOCOL, RECONNECT_MS, ROOM_ALPHABET, TURN_MS, isAvatarId, isBrowserId, turnIndex, type AvatarId, type QueueStats,
   type ChatMessage, type ClientMessage, type DiceState, type Preference, type RoomPlayer, type RoomState, type ServerMessage,
 } from '../src/protocol.ts'
 
@@ -28,6 +28,7 @@ interface Player {
 interface Room {
   code: string
   mode: RoomState['mode']
+  queueStartedAt: number | null
   variant: Variant
   players: [Player, Player | null]
   match: Match | null
@@ -36,6 +37,7 @@ interface Room {
   chat: ChatMessage[]
   drawOffer: Seat | null
   deadline: number | null
+  timeouts: RoomState['timeouts']
   expires: number
 }
 
@@ -88,17 +90,19 @@ function broadcast(room: Room, now: number, historyFor?: Seat) {
       preference: player.preference, opponentReady: room.players[other(seat)]?.preference != null,
       ...(historyFor === seat ? { chat: room.chat } : {}),
       game: room.match?.game ?? null, round: room.round, dice: room.dice, drawOffer: room.drawOffer,
-      deadline: room.deadline, now,
+      deadline: room.deadline, timeouts: room.timeouts, queueStartedAt: room.queueStartedAt, now,
     })
   }
 }
 
 function beginSelection(room: Room, now: number) {
   room.round++
+  room.queueStartedAt = null
   room.dice = room.round === 1 ? { attempt: 1, rolls: [null, null] } : null
   room.chat = []
   room.match = null
   room.deadline = null
+  room.timeouts = [0, 0]
   room.expires = now + IDLE_MS
   room.drawOffer = null
   for (const player of room.players) {
@@ -179,12 +183,62 @@ export function attachRooms(wss: WebSocketServer, clock = Date.now, rollDie = ()
   const rooms = new Map<string, Room>()
   const connections = new WeakMap<WebSocket, { room: Room; seat: Seat }>()
   const waitingForPong = new WeakSet<WebSocket>()
+  // Presence is scoped to live transports. No identifier in a room, a replay
+  // or any outgoing message, and no presence check in the matchmaking path.
+  const browserIds = new WeakMap<WebSocket, string>()
+  const lastStats = new WeakMap<WebSocket, QueueStats>()
+  let statsDirty = false
+
+  function unregister(socket: WebSocket) {
+    connections.delete(socket)
+    browserIds.delete(socket)
+    lastStats.delete(socket)
+    statsDirty = true
+  }
+
+  function publishStats(refresh = false) {
+    if (!statsDirty && !refresh) return
+    statsDirty = false
+    const waiting = new Map<WebSocket, Room>()
+    for (const room of rooms.values()) {
+      const socket = room.players[0].socket
+      if (room.queueStartedAt !== null && socket?.readyState === WebSocket.OPEN && browserIds.has(socket)) {
+        waiting.set(socket, room)
+      }
+    }
+    if (!waiting.size) return
+    const online = new Set<string | WebSocket>()
+    const queued = new Set<string | WebSocket>()
+    const matching = { classic: new Set<string | WebSocket>(), seals: new Set<string | WebSocket>() }
+    for (const socket of wss.clients) {
+      if (socket.readyState !== WebSocket.OPEN) continue
+      const room = connections.get(socket)?.room
+      const browser = browserIds.get(socket)
+      if (!browser && !room) continue
+      // A client without a browser ID may still play, one count per socket.
+      const key = browser ?? socket
+      online.add(key)
+      if (room && room.queueStartedAt !== null) {
+        queued.add(key)
+        matching[room.variant].add(key)
+      }
+    }
+    for (const [socket, room] of waiting) {
+      const stats: QueueStats = { type: 'queueStats', code: room.code, online: online.size,
+        queued: queued.size, matching: matching[room.variant].size }
+      const last = lastStats.get(socket)
+      if (!refresh && last?.code === stats.code && last.online === stats.online &&
+          last.queued === stats.queued && last.matching === stats.matching) continue
+      lastStats.set(socket, stats)
+      send(socket, stats)
+    }
+  }
 
   function dispose(room: Room, message = '房間已到期。') {
     rooms.delete(room.code)
     for (const player of room.players) {
       if (!player?.socket) continue
-      connections.delete(player.socket)
+      unregister(player.socket)
       send(player.socket, { type: 'left', message })
     }
   }
@@ -204,28 +258,49 @@ export function attachRooms(wss: WebSocketServer, clock = Date.now, rollDie = ()
       if (room.dice && startIfReady(room, now, options)) broadcast(room, now)
       return true
     }
-    if (room.deadline === null) return true
-    let cutoff = room.deadline
-    let loser = room.match.game.turn
-    let reason: Result['reason'] = 'timeout'
-    for (const seat of SEATS) {
-      const reconnect = room.players[seat]?.reconnectUntil
-      if (reconnect != null && reconnect < cutoff) {
-        cutoff = reconnect
-        loser = seat
-        reason = 'disconnect'
+    // A delayed tick can span more than one pass. Advance from the prior
+    // deadline, never from the tick, and publish only the resulting state.
+    const { game } = room.match
+    let changed = false
+    while (room.deadline !== null) {
+      let cutoff: number = room.deadline
+      let disconnected: Seat | null = null
+      for (const seat of SEATS) {
+        const reconnect = room.players[seat]?.reconnectUntil
+        if (reconnect != null && reconnect < cutoff) {
+          cutoff = reconnect
+          disconnected = seat
+        }
       }
+      if (now < cutoff) break
+      changed = true
+      if (disconnected !== null) {
+        finish(room, { winner: other(disconnected), reason: 'disconnect' }, now)
+        break
+      }
+      const seat = game.turn
+      if (++room.timeouts[seat] >= 3) {
+        finish(room, { winner: other(seat), reason: 'timeout' }, now)
+        break
+      }
+      // A pass changes neither board history nor the repetition/quiet counters.
+      game.skips ??= []
+      game.skips.push({ ply: game.history.length, seat })
+      game.turn = other(seat)
+      room.drawOffer = null
+      if (!room.match.deck.length && !legalActions(game).length) {
+        finish(room, { winner: seat, reason: 'blocked' }, now)
+        break
+      }
+      room.deadline = cutoff + TURN_MS
     }
-    if (now >= cutoff) {
-      finish(room, { winner: other(loser), reason }, now)
-      broadcast(room, now)
-    }
+    if (changed) broadcast(room, now)
     return true
   }
 
   function detach(socket: WebSocket, leave: boolean) {
     const connection = connections.get(socket)
-    connections.delete(socket)
+    unregister(socket)
     if (leave) send(socket, { type: 'left' })
     if (!connection) return
     const { room, seat } = connection
@@ -263,7 +338,7 @@ export function attachRooms(wss: WebSocketServer, clock = Date.now, rollDie = ()
     if (msg.type !== 'join' && msg.type !== 'resume' && msg.type !== 'create' && msg.type !== 'match') {
       return error(socket, '請先建立或加入房間。')
     }
-    // Older clients assume two fixed seal paths and the three-seal goal.
+    // Older clients assume a longer deadline or different seal rules.
     if (msg.version !== PROTOCOL) return error(socket, '遊戲版本已更新，請重新整理頁面再連線。')
     if (msg.avatarId !== undefined && !isAvatarId(msg.avatarId)) return error(socket, '請選擇有效的頭像。')
     let variant: Variant = 'seals'
@@ -282,7 +357,7 @@ export function attachRooms(wss: WebSocketServer, clock = Date.now, rollDie = ()
         const player = seat != null ? room.players[seat] : null
         if (seat == null || !player || player.left) return error(socket, '無法恢復此座位，請重新加入房間。')
         if (player.socket) {
-          connections.delete(player.socket)
+          unregister(player.socket)
           send(player.socket, { type: 'left', message: '此座位已在其他分頁接回。' })
         }
         player.socket = socket
@@ -313,8 +388,9 @@ export function attachRooms(wss: WebSocketServer, clock = Date.now, rollDie = ()
     } while (rooms.has(code))
     room = {
       code, mode: msg.type === 'match' ? 'match' : 'private', variant,
+      queueStartedAt: msg.type === 'match' ? now : null,
       players: [newPlayer(socket, msg.name, msg.avatarId), null], match: null,
-      chat: [], round: 0, dice: null, deadline: null, drawOffer: null,
+      chat: [], round: 0, dice: null, deadline: null, drawOffer: null, timeouts: [0, 0],
       expires: msg.type === 'match' ? Infinity : now + IDLE_MS,
     }
     rooms.set(code, room)
@@ -324,8 +400,21 @@ export function attachRooms(wss: WebSocketServer, clock = Date.now, rollDie = ()
 
   function handle(socket: WebSocket, msg: ClientMessage, now: number) {
     if (msg.type === 'leave') return detach(socket, true)
+    if (msg.type === 'presence') {
+      if (msg.version !== PROTOCOL || !isBrowserId(msg.browserId)) return error(socket, '無效的上線訊息。')
+      browserIds.set(socket, msg.browserId)
+      statsDirty = true
+      return
+    }
     const connection = connections.get(socket)
-    if (!connection) return enter(socket, msg, now)
+    if (!connection) {
+      enter(socket, msg, now)
+      if (connections.has(socket)) {
+        if ('browserId' in msg && isBrowserId(msg.browserId)) browserIds.set(socket, msg.browserId)
+        statsDirty = true
+      }
+      return
+    }
     const { room, seat } = connection
     if (!checkTime(room, now)) return
     const player = room.players[seat]!
@@ -378,7 +467,7 @@ export function attachRooms(wss: WebSocketServer, clock = Date.now, rollDie = ()
     switch (msg.type) {
       case 'play': {
         if (game.turn !== seat) return error(socket, '請等候對手落子。')
-        if (msg.round !== room.round || msg.ply !== game.history.length) {
+        if (msg.round !== room.round || msg.ply !== turnIndex(game)) {
           return error(socket, '盤面已更新，請重新選擇。')
         }
         try {
@@ -387,6 +476,7 @@ export function attachRooms(wss: WebSocketServer, clock = Date.now, rollDie = ()
         } catch {
           return error(socket, '這一步不符合規則。')
         }
+        room.timeouts[seat] = 0
         if (room.drawOffer === other(seat)) room.drawOffer = null
         if (room.match.game.result) finish(room, room.match.game.result, now)
         else room.deadline = now + TURN_MS
@@ -443,6 +533,7 @@ export function attachRooms(wss: WebSocketServer, clock = Date.now, rollDie = ()
   const sweep = setInterval(() => {
     const now = clock()
     for (const room of rooms.values()) checkTime(room, now)
+    publishStats()
   }, 250).unref()
   const heartbeat = setInterval(() => {
     for (const socket of wss.clients) {
@@ -453,10 +544,23 @@ export function attachRooms(wss: WebSocketServer, clock = Date.now, rollDie = ()
         socket.ping()
       }
     }
+    publishStats(true)
   }, 10_000).unref()
   wss.once('close', () => {
     clearInterval(sweep)
     clearInterval(heartbeat)
     rooms.clear()
   })
+
+  // For server operators only. Include dice, selection and reconnect grace
+  // in "playing" so a rollout doesn't interrupt a room between turns.
+  return function activity() {
+    const counts = { waiting: 0, playing: 0, finished: 0 }
+    for (const room of rooms.values()) {
+      if (!room.players[1]) counts.waiting++
+      else if (room.match?.game.result) counts.finished++
+      else counts.playing++
+    }
+    return counts
+  }
 }

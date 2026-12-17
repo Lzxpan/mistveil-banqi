@@ -1,10 +1,20 @@
 import type { Action, Game, Seat, Variant } from './game/rules.ts'
 
-export const PROTOCOL = 5
+export const PROTOCOL = 6
 export const DICE_MS = 2600
-export const TURN_MS = 60_000
-export const RECONNECT_MS = 30_000
+export const TURN_MS = 25_000
+export const RECONNECT_MS = 60_000
 export const ROOM_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'
+
+/** 連線指令的手次包含讓過，防止雙方都逾時後誤收前一回合的指令。 */
+export function turnIndex(game: Game) {
+  return game.history.length + (game.skips?.length ?? 0)
+}
+
+/** Anonymous, origin-scoped presence only. Never a seat credential. */
+export function isBrowserId(id: unknown): id is string {
+  return typeof id === 'string' && /^[a-f0-9]{32}$/.test(id)
+}
 
 /** The only appearance data shared online is a built-in portrait ID. */
 export const AVATAR_IDS = ['player', 'xuan', 'ling', 'yan', 'tao', 'mo', 'yun', 'zero', 'xing', 'tuan', 'hu', 'che'] as const
@@ -25,9 +35,10 @@ export interface ChatMessage {
 }
 
 export type ClientMessage =
-  | { type: 'create' | 'match'; name?: string; version?: number; variant?: Variant; avatarId?: AvatarId }
-  | { type: 'join'; code: string; name?: string; version?: number; avatarId?: AvatarId }
-  | { type: 'resume'; code: string; token: string; version?: number; avatarId?: AvatarId }
+  | { type: 'presence'; browserId: string; version: number }
+  | { type: 'create' | 'match'; name?: string; version?: number; variant?: Variant; avatarId?: AvatarId; browserId?: string }
+  | { type: 'join'; code: string; name?: string; version?: number; avatarId?: AvatarId; browserId?: string }
+  | { type: 'resume'; code: string; token: string; version?: number; avatarId?: AvatarId; browserId?: string }
   | { type: 'avatar'; avatarId: AvatarId }
   | { type: 'roll'; round: number; attempt: number }
   | { type: 'order'; round: number; preference: Preference }
@@ -50,6 +61,8 @@ export interface RoomState {
   type: 'state'
   code: string
   mode: 'private' | 'match'
+  /** 快配首次進入隊伍的伺服器時間，斷線接回不重算。配對成功或好友房為 null。 */
+  queueStartedAt: number | null
   /** 開房或開始搜尋時決定，加入、重連與再戰都沿用。 */
   variant: Variant
   seat: Seat
@@ -58,7 +71,7 @@ export interface RoomState {
   players: [RoomPlayer, RoomPlayer | null]
   /** 等待第二人、比骰及選序時為 null。對局結束時保留盤面。 */
   game: Game | null
-  /** 等待配對為 0，從第一局比骰起為 1。play 須附上此值及 ply = game.history.length。 */
+  /** 等待配對為 0，從第一局比骰起為 1。play 須附上此值及 ply = turnIndex(game)。 */
   round: number
   /** 只有第一局保留骰子。平手時等最後一擲經過 DICE_MS，再送 attempt + 1。 */
   dice: DiceState | null
@@ -68,13 +81,25 @@ export interface RoomState {
   /** 首次加入或重連時回傳本局最近 100 則，後續以 chat 事件增量更新。 */
   chat?: ChatMessage[]
   drawOffer: Seat | null
+  /** 每局各自累計的連續逾時次數，該玩家成功行棋才歸零。 */
+  timeouts: [number, number]
   /** 伺服器時間，皆為 Unix 毫秒。對局進行時才有 deadline。 */
   now: number
   deadline: number | null
 }
 
+/** 只傳送給仍在等待的快配者，統計包含本人。 */
+export interface QueueStats {
+  type: 'queueStats'
+  code: string
+  online: number
+  queued: number
+  matching: number
+}
+
 export type ServerMessage =
   | RoomState
+  | QueueStats
   | { type: 'chat'; round: number; message: ChatMessage }
   | { type: 'error'; message: string }
   | { type: 'left'; message?: string }

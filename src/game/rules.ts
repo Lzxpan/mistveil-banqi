@@ -44,6 +44,8 @@ export type Game = {
   seals: number[] // One active square, two on legacy paths, none in classic games.
   scores: [number, number]
   history: MoveRecord[]
+  // Online clock forfeitures are separate from actual moves and their draw counters.
+  skips?: { ply: number, seat: Seat }[]
   result: Result | null
   quiet: number
   repetitions?: Record<string, number>
@@ -337,6 +339,7 @@ export function applyAction(match: Match, action: Action, rng: () => number = ra
   const occurrences = (counts[key] ?? 0) + 1
   const game: Game = {
     variant, ...(previous.ruleset && { ruleset: previous.ruleset }),
+    ...(previous.skips && { skips: previous.skips }),
     board, sides, turn, used, seals, scores, quiet, history: [...previous.history, move], result: null,
     repetitions: { ...counts, [key]: occurrences },
   }

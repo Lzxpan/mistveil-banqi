@@ -2,22 +2,68 @@ import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { Check, ChevronRight, LockKeyhole, MessageCircle, Send, Swords } from 'lucide-react'
 import { opposite } from '../game/table.ts'
 import type { Preference, RoomState } from '../protocol.ts'
-import type { useRoom } from '../useRoom.ts'
+import { useQueueStats, type useRoom } from '../useRoom.ts'
 
 type Network = ReturnType<typeof useRoom>
 type Connected = Network & { room: RoomState }
 
-export function SearchStatus({ mode }: { mode: RoomState['mode'] }) {
-  const [seconds, setSeconds] = useState(0)
+const reminderKey = 'mist-banqi.queue-reminder.v1'
+
+function QueueReminder({ room, seconds }: { room: RoomState, seconds: number }) {
+  const stats = useQueueStats(room.code)
+  const [seen, setSeen] = useState(() => {
+    try { return sessionStorage.getItem(reminderKey) } catch { return null }
+  })
+  const minute = Math.floor(seconds / 60)
+  const reminder = room.code + '/' + room.queueStartedAt + '/' + minute
+  const ask = minute > 0 && seen !== reminder
+  function acknowledge() {
+    // Acknowledging a reminder never sends a leave/rejoin or changes queue priority.
+    setSeen(reminder)
+    try { sessionStorage.setItem(reminderKey, reminder) } catch { /* Keep this tab's in-memory acknowledgment. */ }
+  }
+  return <>
+    <div className="queue-population">
+      {stats ? <>
+        <span>全站在線 <b>{stats.online}</b> 人</span>
+        <span>快配中 <b>{stats.queued}</b> 人</span>
+        <span>同玩法 <b>{stats.matching}</b> 人</span>
+        <span>（含自己）</span>
+      </> : '暫時無法取得線上與配對人數'}
+    </div>
+    <div className="queue-reminder">
+      <span role="timer">下次提醒 <b>{60 - seconds % 60}</b> 秒</span>
+      <span role="status">{ask ? <strong key={minute}>繼續配對嗎？</strong> : '未回覆仍會繼續配對'}</span>
+      {ask && <button className="primary" onClick={acknowledge}>繼續等待</button>}
+    </div>
+  </>
+}
+
+export function SearchStatus({ room, clockOffset }: { room: RoomState, clockOffset: number }) {
+  const quick = room.mode === 'match'
+  // Server time survives a backgrounded tab, a dropped connection and a reload.
+  const start = quick && room.queueStartedAt != null ? room.queueStartedAt - clockOffset : null
+  const [seconds, setSeconds] = useState(() => start === null ? 0 : Math.max(0, Math.floor((Date.now() - start) / 1000)))
   useEffect(() => {
-    const start = performance.now()
-    const timer = window.setInterval(() => setSeconds(Math.floor((performance.now() - start) / 1000)), 1000)
-    return () => window.clearInterval(timer)
-  }, [])
+    const localStart = performance.now()
+    let timer: number
+    function tick() {
+      window.clearTimeout(timer)
+      const ms = start === null ? performance.now() - localStart : Math.max(0, Date.now() - start)
+      setSeconds(Math.floor(ms / 1000))
+      timer = window.setTimeout(tick, 1000 - ms % 1000)
+    }
+    tick()
+    document.addEventListener('visibilitychange', tick)
+    return () => {
+      window.clearTimeout(timer)
+      document.removeEventListener('visibilitychange', tick)
+    }
+  }, [start])
   const elapsed = [Math.floor(seconds / 60), seconds % 60].map(n => String(n).padStart(2, '0')).join(':')
   return <>
-    <h3>{mode === 'match' ? '搜尋對手中' : '等待棋友加入'} <time>已等候 {elapsed}</time></h3>
-    {mode === 'match' && <p>{seconds < 90 ? '正在尋找相同玩法的真人對手。' : '還沒找到對手，將繼續搜尋真人玩家。'}</p>}
+    <h3>{quick ? '搜尋對手中' : '等待棋友加入'} <time>已等候 {elapsed}</time></h3>
+    {quick && <QueueReminder room={room} seconds={seconds}/>}
   </>
 }
 

@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react'
-import { HEIGHT, WIDTH, glyph, isLegacy, isPiece, nextSeal, type Game } from '../game/rules.ts'
+import { HEIGHT, WIDTH, glyph, isLegacy, isPiece, nextSeal, type Game, type Seat } from '../game/rules.ts'
+import { turnIndex } from '../protocol.ts'
 import { position, sideName } from '../game/table.ts'
 import type { Threat } from './Variants.tsx'
 import { playSound } from '../audio.ts'
@@ -30,6 +31,7 @@ export function Jewel({ lit = false }: { lit?: boolean }) {
 }
 interface Props {
   game: Game
+  seat?: Seat
   chosen?: number | null
   options?: number[]
   sources?: number[]
@@ -43,7 +45,7 @@ interface Props {
   children?: ReactNode
 }
 const empty: number[] = []
-export function Board({ game, chosen, options = empty, sources = empty, onCell, mini, children, overlay, threat, onPreview, quality = 'auto', motion = true }: Props) {
+export function Board({ game, seat, chosen, options = empty, sources = empty, onCell, mini, children, overlay, threat, onPreview, quality = 'auto', motion = true }: Props) {
   const [preview, setPreview] = useState<number | null>(null)
   const rolling = !!children
   const legacy = isLegacy(game)
@@ -52,12 +54,13 @@ export function Board({ game, chosen, options = empty, sources = empty, onCell, 
   const dispatch = useRef(onCell)
   useLayoutEffect(() => { dispatch.current = onCell }, [onCell])
   const disabled = !onCell
-  const press = useBoardPress(!disabled && !rolling, game.history.length)
+  const turn = turnIndex(game)
+  const press = useBoardPress(!disabled && !rolling, turn)
   useEffect(() => { if (threat) setPreview(null) }, [threat])
   // Replay follows the selected route through time. On the live board a move ends the preview.
   useEffect(() => {
     if (!mini) setPreview(null)
-  }, [game.history.length, rolling, mini])
+  }, [turn, rolling, mini])
   useEffect(() => {
     if (preview == null || rolling) return
     const closePreview = (e: KeyboardEvent) => {
@@ -69,7 +72,9 @@ export function Board({ game, chosen, options = empty, sources = empty, onCell, 
     return () => window.removeEventListener('keydown', closePreview, true)
   }, [mini, preview, rolling])
   const grid = useMemo(() => {
-    const last = game.history.at(-1)
+    const passed = !mini && game.skips?.at(-1)?.ply === game.history.length
+    const last = passed ? undefined : game.history.at(-1)
+    const rival = !mini && !rolling && seat != null && last && last.seat !== seat
     const a = last?.action
     const from = a?.type === 'move' ? a.from : -1
     const to = a?.type === 'move' ? a.to : a?.at
@@ -85,11 +90,13 @@ export function Board({ game, chosen, options = empty, sources = empty, onCell, 
         const target = options.includes(i)
         const active = i === chosen
         const mark = game.history.length > 0 && moved
+        const trace = rival && (mark || i === from)
+        const step = a?.type === 'flip' ? '翻開' : mark ? '終點' : '起點'
         const swapped = i === from && magic === 'swap'
         const description = isPiece(cell) ? sideName(cell) : cell === null ? '空格' : '暗子'
         const marker = threat?.from === i ? '來源' : threat?.to === i ? '奪印' : ''
         const classes = ['square', threat?.from === i && 'threat-from', threat?.to === i && 'threat-to', seal && 'sealed', currentSeal && 'route-current', nextSpot && 'route-next',
-          mark && 'latest', i === from && 'origin',
+          mark && 'latest', i === from && 'origin', trace && (mark ? 'rival-target' : 'rival-origin'),
           active && 'chosen', target && 'available', sources.includes(i) && 'source', isPiece(cell) && 'open'].filter(Boolean).join(' ')
         const motion = mini ? '' : swapped ? 'moving' : !mark ? '' : a?.type === 'flip' ? 'flipping' : 'moving'
         const origin = swapped ? to! : from
@@ -101,6 +108,7 @@ export function Board({ game, chosen, options = empty, sources = empty, onCell, 
           '--dy': motion === 'moving' ? Math.floor(origin / 8) - Math.floor(i / 8) : undefined,
         } as CSSProperties
         return <button type="button" className={classes} key={i} aria-label={position(i) + ' ' + description + (seal ? ' 靈印' : '') + (target ? ' 可選' : '') + (nextSpot ? ' 下一印，尚未生效' : '') + (marker ? ' 對手威脅' + marker : '')}
+          aria-description={trace ? '對方上一手' + step : undefined}
           data-at={i} disabled={mini} aria-disabled={disabled} aria-pressed={active}
           onPointerDown={press.down} onPointerMove={press.move} onPointerCancel={press.cancel} onContextMenu={press.cancel}
           onPointerUp={e => { if (press.release(e)) dispatch.current?.(i) }}
@@ -133,6 +141,7 @@ export function Board({ game, chosen, options = empty, sources = empty, onCell, 
             <span key={'pulse' + game.history.length} className={'pulse ' + (last?.claimed != null ? 'seal' : magic ?? 'take')} aria-hidden="true">
               {Array.from({length:12}, (_, n) => <i key={n} style={{transform:'rotate(' + n * 30 + 'deg)'}}/>)}
             </span>}
+          {trace && <span aria-hidden="true" className={'rival-frame' + (a?.type === 'flip' ? ' flipped' : '')}/>}
           {seal && <span className="seal-sign"><Jewel lit/></span>}
           {nextSpot && <><span className="next-seal" aria-hidden="true"/><span className="future-label">尚未生效</span></>}
           {marker && <span className="threat-marker" aria-hidden="true">{marker}</span>}
@@ -141,7 +150,7 @@ export function Board({ game, chosen, options = empty, sources = empty, onCell, 
       })}
       {!mini && quality !== 'low' && <JadeLayer key={quality} quality={quality} game={game} chosen={chosen} motion={motion}/>}
     </div>
-  }, [game, legacy, rolling, preview, destinations, chosen, options, sources, threat, mini, disabled, quality, motion])
+  }, [game, seat, legacy, rolling, preview, destinations, chosen, options, sources, threat, mini, disabled, quality, motion])
   const board = <div className={'wood with-axes' + (mini ? ' mini' : '') + (motion ? '' : ' still')} aria-label="暗棋棋盤">
     <div className="filigree"><Corner/><Corner/><Corner/><Corner/></div>
     <div className="board-files" aria-hidden="true">{files.map(f => <span key={f}>{f}</span>)}</div>

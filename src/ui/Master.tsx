@@ -28,6 +28,11 @@ export function SpeakingPortrait({ id, mood, alt = '' }: { id: Avatar, mood: Moo
 }
 
 type Prefs = { dialogue: boolean, frequency: Frequency, voice: boolean, voiceLevel: number }
+// Older builds saved separate switches. Honour either kind of opt-out.
+export function canSpeak(prefs: Prefs) {
+  return prefs.dialogue && prefs.voice && prefs.voiceLevel > 0
+}
+
 const shortReply = { retort: '別得意', thanks: '好棋！', challenge: '接招吧', mercy: '讓我吧' }
 const storageKey = 'mist-conversations-v1'
 function readLogs(): Conversation[] {
@@ -59,6 +64,7 @@ function storeLog(log: Conversation) {
 type View = 'closed' | 'line' | 'choices' | 'log'
 export function useMaster(gameId: string, game: Game, opening: boolean, enabled: boolean, prefs: Prefs, speaker: Character) {
   const id = speaker === 'xuan' ? gameId : gameId + '/' + speaker
+  const speaking = canSpeak(prefs)
   const memo = useRef<Conversation | null>(null)
   const [view, setView] = useState<View>('closed')
   const [latest, setLatest] = useState<Remark>()
@@ -74,40 +80,45 @@ export function useMaster(gameId: string, game: Game, opening: boolean, enabled:
     hide()
   }, [hide])
   const show = useCallback((line: Remark) => {
+    if (!speaking) return
     setLatest(line)
     setView('line')
     // The four-second visual hint and the audio clip have independent lifetimes.
     window.clearTimeout(timer.current)
     timer.current = window.setTimeout(() => setView('closed'), 4000)
-    if (prefs.voice && prefs.voiceLevel > 0) playVoice(voiceUrl(line), prefs.voiceLevel / 100)
-  }, [prefs.voice, prefs.voiceLevel])
+    playVoice(voiceUrl(line), prefs.voiceLevel / 100)
+  }, [speaking, prefs.voiceLevel])
 
   useEffect(() => {
-    if (!enabled || !prefs.dialogue) close()
-  }, [enabled, prefs.dialogue, close])
+    if (!enabled || !speaking) close()
+  }, [enabled, speaking, close])
   useEffect(() => {
-    if (!enabled || !prefs.dialogue) return
-    if (memo.current?.id !== id) {
+    if (!enabled) return
+    const restored = memo.current?.id !== id
+    if (restored) {
       close()
       const previous = readLogs().find(l => l.id === id && l.speaker === speaker)
       const log = previous ?? newConversation(id, speaker)
       memo.current = log
       setLatest(log.recent.at(-1))
-      // A restored game is not a new move or an invitation to repeat the greeting.
-      if (game.history.length || game.result) {
-        log.started = true
-        log.highWater = Math.max(log.highWater, game.history.length)
-        log.nextPly = Math.max(log.nextPly, log.highWater + 4)
-        log.ended = !!game.result
-        storeLog(log)
-        return
-      }
     }
     const log = memo.current
+    if (!log) return
+    // Mark missed events without generating lines or adding them to recent
+    // dialogue. Unmuting or reloading must never replay a skipped turn.
+    if (!speaking || (restored && (game.history.length || game.result))) {
+      log.greeted ||= opening
+      log.started ||= !opening
+      log.highWater = Math.max(log.highWater, game.history.length)
+      log.nextPly = Math.max(log.nextPly, log.highWater + 4)
+      log.ended = !!game.result
+      storeLog(log)
+      return
+    }
     const line = advance(log, game, opening, prefs.frequency, Date.now())
     storeLog(log)
     if (line && !document.hidden) show(line)
-  }, [id, game, opening, enabled, prefs.dialogue, prefs.frequency, close, show, speaker])
+  }, [id, game, opening, enabled, speaking, prefs.frequency, close, show, speaker])
   useEffect(() => {
     const onVisibilityChange = () => { if (document.hidden) close() }
     const esc = (e: KeyboardEvent) => {
@@ -138,7 +149,7 @@ export function useMaster(gameId: string, game: Game, opening: boolean, enabled:
     if (line) { log.lastAt = Date.now(); storeLog(log); show(line) }
   }
   const recent = log?.recent ?? []
-  const visible = enabled && prefs.dialogue && log?.id === id && view !== 'closed'
+  const visible = enabled && speaking && log?.id === id && view !== 'closed'
   const current = view === 'log' ? recent.at(-1 - offset) : latest
   const mood: Mood = speaker === 'xuan' ? 'neutral'
     : game.result ? game.result.winner === 1 ? 'happy' : game.result.winner === 0 ? 'sad' : 'neutral'
@@ -162,14 +173,14 @@ export function useMaster(gameId: string, game: Game, opening: boolean, enabled:
       </button>
       {view === 'log' && <>
         <button disabled={!offset} aria-label="下一句" onClick={() => browse(offset-1)}><ChevronRight/></button>
-        {prefs.voice && prefs.voiceLevel > 0 && <button className="replay-voice" aria-label="重播這句" title="重播這句"
-          onClick={() => playVoice(voiceUrl(current), prefs.voiceLevel / 100)}><Volume2/></button>}
+        <button className="replay-voice" aria-label="重播這句" title="重播這句"
+          onClick={() => playVoice(voiceUrl(current), prefs.voiceLevel / 100)}><Volume2/></button>
       </>}
     </>}
     <button className="end-talk" aria-label="收起對話" onClick={close}><X/></button>
   </aside>
   // A follow-up reply after the final move must not replace the farewell in the result dialog.
-  const parting = game.result && prefs.dialogue && log?.id === id
+  const parting = game.result && speaking && log?.id === id
     ? recent.findLast(r => r.cue === 'win' || r.cue === 'lose' || r.cue === 'draw') : undefined
   return { strip, line, choose, hide, close, mood, parting }
 }

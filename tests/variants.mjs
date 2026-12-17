@@ -218,29 +218,22 @@ async function checkLossTray(page) {
     assert.ok(self ? box.x >= mid - 1 : box.x + box.width <= mid + 1,'損子左右對應各自名牌')
     const rectangles = selector => side.locator(selector + ':visible').evaluateAll(
       els=>els.map(el=>el.getBoundingClientRect().toJSON()))
-    const slots = await rectangles('.lost-slots > span')
     const pieces = await rectangles('.lost-stone')
-    assert.equal(slots.length,16)
+    assert.equal(await side.locator('.lost-slots span:empty').count(),0,'不可留下空棋槽')
     assert.equal(pieces.length,self ? 1 : 16)
-    slots.forEach((rect,i)=>{
+    const rows = new Set()
+    pieces.forEach((rect,i)=>{
       assert.ok(rect.left >= box.x - 1 && rect.right <= box.x + box.width + 1 &&
-        rect.top >= box.y - 1 && rect.bottom <= box.y + box.height + 1,'損子格不可超出所屬區域')
-      if (pieces[i]) {
-        const piece = pieces[i]
-        assert.ok(piece.left >= rect.left - 1 && piece.right <= rect.right + 1 &&
-          piece.top >= rect.top - 1 && piece.bottom <= rect.bottom + 1,'損子應位於對應格內')
-      }
-      if (i%8) {
-        const previous = slots[i-1]
-        assert.ok(previous.right <= rect.left + 1 && Math.abs(previous.top - rect.top) < 1,
-          '同排損子按順序由左至右排列')
-      }
-      if (i>=8) {
-        const above = slots[i-8]
-        assert.ok(above.bottom <= rect.top + 1 && Math.abs(above.left - rect.left) < 1,
-          '第九顆起另排一行並對齊上排')
+        rect.top >= box.y - 1 && rect.bottom <= box.y + box.height + 1,'損子不可超出所屬區域')
+      rows.add(Math.round(rect.top))
+      if (i) {
+        const previous = pieces[i-1]
+        if (Math.abs(previous.top - rect.top) < 1)
+          assert.ok(previous.right <= rect.left + 1,'同排損子按順序由左至右排列')
+        else assert.ok(previous.bottom <= rect.top + 1,'跨排損子按順序由上至下排列')
       }
     })
+    assert.ok(rows.size <= 2,'每方損子最多兩排')
   }
 }
 
@@ -526,7 +519,7 @@ async function friendRoom() {
   assert.deepEqual(position.seals,[])
   assert.deepEqual(position,rooms.get(guest).game)
   await reloadBoard(guest)
-  await guest.locator('.network').waitFor()
+  await guest.locator('.loss-tray .turn-limit').waitFor()
   assert.equal(rooms.get(guest).variant,'classic')
   assert.deepEqual(rooms.get(guest).game,position)
   await classicBoard(guest.locator('main'))

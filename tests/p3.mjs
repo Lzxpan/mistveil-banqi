@@ -31,6 +31,7 @@ async function open({url=root,tablet,options={}}={}) {
   p.on('pageerror',e=>errors.push(e.message))
   p.on('websocket',socket=>assert.equal(socket.url(),'ws://127.0.0.1:'+port+'/ws'))
   await p.addInitScript(({initial,tablet})=>{
+    localStorage.setItem('mist-profile-ready','1')
     localStorage.setItem('mist-preferences',JSON.stringify({music:false,sound:false,autoFullscreen:false,motion:false,quality:'low'}))
     if (!localStorage.getItem('mist-appearance-v1')) localStorage.setItem('mist-appearance-v1',JSON.stringify(initial))
     Object.defineProperty(navigator,'clipboard',{value:{writeText:async text=>{window.copied=text}}})
@@ -120,12 +121,15 @@ async function versionCheck(p,classic) {
 
 async function quickMatch(p,variant) {
   await action(p,'線上對戰')
+  assert.match(await modal(p).innerText(),/每手 25 秒.*逾時/)
   await click(modal(p),variant)
   await click(modal(p),'快速配對')
   const status = p.locator('.wait.searching')
   await status.waitFor()
   assert.match(await status.innerText(),/搜尋對手中.*已等候 \d+:\d+/s)
-  assert.doesNotMatch(await status.innerText(),/預估|排隊人數/)
+  assert.doesNotMatch(await status.innerText(),/預估/)
+  assert.match(await status.innerText(),/下次提醒\s*(60|5\d)\s*秒/)
+  await status.locator('.queue-population').getByText(/含自己/).waitFor()
   for(const name of ['改邀好友','先和電腦下','取消配對']) {
     const b = button(status,name)
     await b.waitFor()
@@ -136,19 +140,76 @@ async function quickMatch(p,variant) {
   }
 }
 
+async function queueReminders() {
+  const a = await open({options:{viewport:{width:427,height:240}}})
+  const b = await open()
+  const sent = []
+  let dropStats = false
+  await a.routeWebSocket('**/ws',client=>{
+    const server = client.connectToServer()
+    client.onMessage(data=>{
+      sent.push(JSON.parse(data).type)
+      server.send(data)
+    })
+    server.onMessage(data=>{
+      if (!dropStats || JSON.parse(data).type!=='queueStats') client.send(data)
+    })
+  })
+  await a.clock.install()
+  await quickMatch(a,'經典暗棋')
+  await a.locator('.queue-population').filter({hasText:/全站在線\s*2.*快配中\s*1.*同玩法\s*1/s}).waitFor()
+  await quickMatch(b,'奪印之戰')
+  await a.locator('.queue-population').filter({hasText:/全站在線\s*2.*快配中\s*2.*同玩法\s*1/s}).waitFor()
+  // Simulate a network that stops delivering queue statistics but still
+  // carries room events. The last known count must not remain on screen.
+  dropStats = true
+  await a.clock.fastForward(25_100)
+  await a.getByText('暫時無法取得線上與配對人數').waitFor()
+  await a.clock.fastForward(35_000)
+  await a.getByText(/繼續配對嗎/).waitFor()
+  dropStats = false
+  await click(b,'取消配對')
+  await button(b,'快速配對').waitFor()
+  await a.locator('.queue-population').filter({hasText:/快配中\s*1/s}).waitFor()
+  await shot(a,'reminder')
+  assert.ok(await modal(a).evaluate(d=>d.scrollHeight<=d.clientHeight+1),'提醒時仍須看得到全部操作')
+  for (const name of ['改邀好友','先和電腦下','取消配對']) await button(a,name).click({trial:true})
+  await click(a,'繼續等待')
+  await button(a,'繼續等待').waitFor({state:'hidden'})
+  await a.clock.fastForward(60_000)
+  await button(a,'繼續等待').waitFor()
+  assert.deepEqual(sent.filter(t=>['match','leave'].includes(t)),['match'])
+  // Ignore the second reminder. Matching must proceed without an extra click.
+  await click(b,'經典暗棋')
+  await click(b,'快速配對')
+  for(const p of [a,b]){
+    await button(p,'開始擲骰').waitFor()
+    assert.equal(await p.locator('.wait.searching').count(),0)
+  }
+  await Promise.all([a.close(),b.close()])
+  console.log('✔ 快配顯示全站與分流統計，每分鐘提醒，回覆或略過皆保持排隊，可立即配對擲骰')
+}
+
 async function friends() {
   const a = await open({options:{viewport:{width:568,height:320}}})
   const sent = []
   a.on('websocket',s=>s.on('framesent',({payload})=>sent.push(JSON.parse(payload).type)))
   await quickMatch(a,'經典暗棋')
   await shot(a,'matching')
+  await a.locator('.wait.searching time').filter({hasText:/已等候 00:0[1-9]/}).waitFor()
+  const queue = await a.evaluate(()=>sessionStorage.getItem('mist-banqi.room.v1'))
+  await a.reload()
+  await a.locator('.wait.searching').waitFor()
+  assert.equal(await a.evaluate(()=>sessionStorage.getItem('mist-banqi.room.v1')),queue)
+  assert.doesNotMatch(await a.locator('.wait.searching').innerText(),/已等候 00:00/)
   await a.setViewportSize({width:427,height:240})
   for (const name of ['改邀好友','先和電腦下','取消配對']) await button(a,name).click({trial:true})
   assert.ok(await modal(a).evaluate(d=>d.scrollHeight<=d.clientHeight+1),'小畫面快配操作無須捲動')
   await click(a,'改邀好友')
   const code = await a.locator('.code').innerText()
+  assert.doesNotMatch(await modal(a).innerText(),/下次提醒|快配中/)
   assert.ok(await modal(a).evaluate(d=>d.scrollHeight<=d.clientHeight+1),'小畫面邀請連結無須捲動')
-  assert.deepEqual(sent.slice(0,3),['match','leave','create'])
+  assert.deepEqual(sent.filter(t=>['match','leave','create'].includes(t)),['match','leave','create'])
   await click(a,'複製邀請連結')
   const url = await clipboard(a)
   assert.equal(url, root+'?room='+code)
@@ -201,6 +262,7 @@ try {
   await Promise.race([once(server.stdout,'data'),once(server,'exit').then(()=>{throw Error('無法啟動裁判')})])
   browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||['/usr/bin/chromium','/usr/bin/google-chrome'].find(existsSync)})
   await orientation()
+  await queueReminders()
   await friends()
   await solo()
   assert.deepEqual(errors,[])

@@ -40,6 +40,9 @@ async function boardReady(page) {
 // the user has never played on this device.
 export async function enter(page,mode = '電腦對戰') {
   await turnLandscape(page)
+  const firstVisit = page.getByRole('dialog',{name:'建立棋手身分'})
+  await page.locator('.cover,dialog[open]').first().waitFor({state:'attached'})
+  if (await page.locator('dialog .profile').count()) await click(firstVisit,'略過')
   const cover = page.locator('.cover')
   if (new URL(page.url()).searchParams.has('room')) {
     await button(page,'加入房間').waitFor()

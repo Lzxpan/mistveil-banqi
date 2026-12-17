@@ -139,7 +139,7 @@ export function Atelier({value, locked, online, volume, apply}: {
       <button className="reset-outfit" aria-describedby="reset-scope" disabled={loading} onClick={() => {change(online ? {...defaults,opponentId:draft.opponentId} : defaults);setError('')}}><RotateCcw/>還原預設</button>
       <small>
         <span id="reset-scope">還原背景、棋盤、棋子和我的頭像（弈者）{online ? '，保留電腦對手' : '，對手回到玄機子'}</span>
-        <span role="status">{error || (characterTab && !online && !volume ? '請在對局設定調高語音音量' : locked ? '套用後棋桌立即更新，角色與頭像下局生效' :
+        <span role="status">{error || (characterTab && !online && !volume ? '請在對局設定開啟電腦發言' : locked ? '套用後棋桌立即更新，角色與頭像下局生效' :
           online ? '按「套用造型」儲存，對手只會看到你的頭像' : characterTab ? '點選得意或認輸，試聽角色語音' : '按「套用造型」儲存，整套主題也會變更電腦對手')}</span>
       </small>
       <button className="save-outfit" disabled={loading} onClick={confirm}><Check/>{loading ? '載入中' : '套用造型'}</button>

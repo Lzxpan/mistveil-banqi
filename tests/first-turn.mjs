@@ -4,9 +4,10 @@ import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 import { once } from 'node:events'
 import { existsSync } from 'node:fs'
-import { chromium } from 'playwright-core'
+import { chromium, webkit } from 'playwright-core'
 import { action, button, click, enter, reloadBoard } from './navigation.mjs'
 
+const useWebKit = process.env.ENGINE === 'webkit'
 const port = process.env.TEST_PORT || 3534
 const server = spawn(process.execPath, ['server/index.ts'], {env:{...process.env, PORT:port}, stdio:['ignore','pipe','inherit']})
 const notice = p => p.locator('main .wood .first-turn[role="status"]')
@@ -15,22 +16,29 @@ const errors = []
 let browser
 
 async function newPlayer(mobile, online = false) {
-  const viewport = mobile ? {width:568,height:320} : {width:1366,height:768}
-  const page = await browser.newPage({viewport, isMobile:mobile, hasTouch:mobile, locale:'zh-TW',
+  const viewport = mobile ? {width:568,height:320} : useWebKit ? {width:844,height:390} : {width:1366,height:768}
+  const page = await browser.newPage({viewport, isMobile:mobile || useWebKit, hasTouch:mobile || useWebKit, locale:'zh-TW',
     reducedMotion:mobile ? 'reduce' : 'no-preference'})
-  page.setDefaultTimeout(10000)
+  page.setDefaultTimeout(useWebKit ? 25000 : 10000)
   page.on('pageerror',error => errors.push(error.message))
   await page.addInitScript(() => {
+    localStorage.setItem('mist-profile-ready', '1')
     localStorage.setItem('mist-preferences', JSON.stringify({
       quality:'low', music:false, sound:false, voiceConfigured:true, voice:false, autoFullscreen:false,
     }))
     // Measure DOM lifetime on the page, independent of Playwright scheduling.
     window.notices = []
+    let previous, path
     new MutationObserver(() => {
       const cue = document.querySelector('.first-turn')
-      const last = window.notices.at(-1)
-      if (cue && (!last || last.duration)) window.notices.push({start:performance.now(),label:cue.textContent})
-      if (!cue && last && !last.duration) last.duration = performance.now() - last.start
+      const arrow = document.querySelector('.rival-path')
+      if (path && !arrow) window.notices.at(-1).arrow = performance.now() - window.notices.at(-1).start
+      path = arrow
+      if (cue === previous) return
+      const now = performance.now()
+      if (previous) window.notices.at(-1).duration = now - window.notices.at(-1).start
+      if (cue) window.notices.push({start:now,label:cue.textContent})
+      previous = cue
     }).observe(document,{subtree:true,childList:true})
   })
   await page.goto('http://127.0.0.1:' + port)
@@ -40,29 +48,49 @@ async function newPlayer(mobile, online = false) {
 
 async function checkNotice(page,label) {
   const cue = notice(page)
-  await cue.waitFor()
+  await cue.filter({hasText:label}).waitFor()
   const info = await cue.evaluate(el => {
     const box = el.getBoundingClientRect()
     const board = el.closest('.wood').getBoundingClientRect()
-    const note = el.parentElement.querySelector('.float-note')?.getBoundingClientRect()
+    const note = el.closest('.wood').querySelector('.float-note')?.getBoundingClientRect()
+    const animation = el.getAnimations()[0]
+    const offsets = []
+    if (animation) {
+      const now = animation.currentTime
+      for (const ms of [0,1999]) {
+        animation.currentTime = ms
+        offsets.push(el.getBoundingClientRect().left + box.width/2 - board.left - board.width/2)
+      }
+      animation.currentTime = now
+    }
     return {
       label:el.textContent, pointer:getComputedStyle(el).pointerEvents,
       x:box.left + box.width/2 - (board.left + board.width/2),
-      y:box.top + box.height/2 - (board.top + board.height/2),
       overlap:note && note.bottom > box.top,
       reduced:matchMedia('(prefers-reduced-motion: reduce)').matches,
-      animation:getComputedStyle(el).animationName,
+      animation:getComputedStyle(el).animationName, offsets,
     }
   })
   assert.equal(info.label,label)
   assert.equal(info.pointer,'none')
-  assert.ok(Math.abs(info.x)<1 && Math.abs(info.y)<1,'先手浮窗應置中')
-  assert.ok(!info.overlap,'上緣的台詞或訊息不應擋住先手提示')
-  if (info.reduced) assert.equal(info.animation,'none')
+  assert.ok(!info.overlap,'上緣的台詞或訊息不應擋住換手提示')
+  if (info.reduced) {
+    assert.equal(info.animation,'none')
+    assert.ok(Math.abs(info.x)<1,'減少動態時，換手提示應靜止於中央')
+  } else {
+    const dir = label==='我方回合' ? 1 : -1
+    assert.ok(info.offsets[0]*dir > 0 && info.offsets.at(-1)*dir < 0,'飛字方向錯誤 ' + JSON.stringify(info))
+  }
 }
 
 async function playThrough(page) {
   const cue = notice(page)
+  await page.waitForFunction(() => {
+    const el = document.querySelector('.first-turn')
+    const box = el?.getBoundingClientRect()
+    const board = el?.closest('.wood').getBoundingClientRect()
+    return box && Math.abs(box.left + box.width/2 - board.left - board.width/2) < 1
+  })
   const box = await cue.boundingBox()
   // Just inside E3, under the lower right quarter of the central plaque.
   const x = box.x + box.width/2 + 9, y = box.y + box.height/2 + 9
@@ -75,7 +103,7 @@ async function playThrough(page) {
 
 async function checkDuration(page) {
   await notice(page).waitFor({state:'detached'})
-  const [cue] = await page.evaluate(() => window.notices)
+  const cue = await page.evaluate(() => window.notices.at(-1))
   assert.ok(cue.duration >= 1900 && cue.duration < 2500, cue.label + ' 應顯示兩秒，實際 ' + cue.duration + ' ms')
 }
 
@@ -93,7 +121,7 @@ async function solo(human, noMove = false) {
   }, noMove ? [5,5,0,0] : human ? [2,2,2,2,5,5,0,0] : [0,0,5,5])
   await click(p,'開始擲骰')
   if (noMove) {
-    await checkNotice(p,'玩家開局')
+    await checkNotice(p,'我方回合')
     await reloadBoard(p)
     await p.locator('main .turn').filter({hasText:'你的回合'}).waitFor()
     assert.equal(await open(p).count(),0)
@@ -105,13 +133,14 @@ async function solo(human, noMove = false) {
     await button(p,'重新擲骰').waitFor()
     assert.equal(await p.evaluate(() => window.notices.length),0,'同點不應宣布先手')
     await click(p,'重新擲骰')
+    await checkNotice(p,'我方回合')
+    await playThrough(p)
   }
-  const label = human ? '玩家開局' : 'PC開局'
-  await checkNotice(p,label)
-  if (human) await playThrough(p)
-  else await open(p).first().waitFor()
-  assert.equal(await notice(p).textContent(),label,'第一手後仍應顯示原先手')
+  const expected = human ? ['我方回合','對方回合','我方回合'] : ['對方回合','我方回合']
+  await p.waitForFunction(n => window.notices.length >= n, expected.length)
+  assert.deepEqual(await p.evaluate(() => window.notices.map(n => n.label)),expected)
   await checkDuration(p)
+  assert.ok(await p.locator('main .rival-target').count() >= 1,'電腦步驟應持續標示')
   if (human) {
     await reloadBoard(p)
     await open(p).first().waitFor()
@@ -132,16 +161,53 @@ async function online() {
   }
   await both(p => notice(p).waitFor())
   const [first,second] = await players[0].locator('main .square[aria-disabled=false]').count() ? players : players.reverse()
-  const labels = () => both(p => checkNotice(p,p === first ? '本人開局' : '對家開局'))
-  await labels()
+  const labels = current => both(p => checkNotice(p,p === current ? '我方回合' : '對方回合'))
+  const move = async (p,skill,...cells) => {
+    if (skill) await p.locator('.spell.' + skill).click()
+    for (const cell of cells) await p.locator('main .square[data-at="' + cell + '"]').click()
+    await labels(p === first ? second : first)
+  }
+  const marks = p => p.locator('main .square:is(.rival-target,.rival-origin)').evaluateAll(els=>els.map(el=>[
+    Number(el.dataset.at),el.classList.contains('rival-origin') ? 'from' : 'to'
+  ]))
+  await labels(first)
   await both(p => p.locator('main .clock').first().waitFor())
   await playThrough(first)
-  await open(second).first().waitFor()
-  await labels()
+  await labels(second)
+  assert.deepEqual(await marks(second),[[20,'to']])
+  assert.deepEqual(await marks(first),[])
+  await move(second,'double',0,3)
+  assert.deepEqual(await marks(first),[[0,'to'],[3,'to']])
+  assert.deepEqual(await marks(second),[])
+  await move(first,'swap',20,31)
+  const arrow = second.locator('main .rival-path')
+  assert.deepEqual(await marks(second),[[20,'from'],[31,'to']])
+  assert.equal(await arrow.evaluate(el => getComputedStyle(el).pointerEvents),'none')
+  assert.equal(await first.locator('main .rival-path').count(),0)
+  assert.match(await second.locator('.rival-origin').getAttribute('aria-description'),/對方上一手起點/)
+  assert.match(await second.locator('.rival-target').getAttribute('aria-description'),/對方上一手終點/)
+  if (process.env.SHOTS) {
+    await second.waitForTimeout(400)
+    await second.screenshot({path:process.env.SHOTS + '/turn-arrow.png'})
+    await first.screenshot({path:process.env.SHOTS + '/turn-rival.png'})
+  }
+  await arrow.waitFor({state:'detached'})
+  const elapsed = await second.evaluate(() => window.notices.at(-1).arrow)
+  assert.ok(elapsed >= 1400 && elapsed < 1950,'箭頭約 1.5 秒 ' + elapsed)
   await both(checkDuration)
+  assert.deepEqual(await marks(second),[[20,'from'],[31,'to']])
+  await click(first,'聊天')
+  await first.locator('textarea[aria-label="訊息"]').fill('好棋！')
+  await click(first,'送出訊息')
+  await second.locator('.float-note').filter({hasText:'好棋！'}).waitFor()
+  await click(first,'關閉聊天')
+  assert.equal(await second.evaluate(() => window.notices.length),4,'聊天不應重播')
   await reloadBoard(second)
   await open(second).first().waitFor()
   assert.equal(await second.evaluate(() => window.notices.length),0,'連線重整不能重播')
+  assert.equal(await arrow.count(),0)
+  assert.deepEqual(await marks(second),[[20,'from'],[31,'to']])
+  assert.equal(await first.evaluate(() => window.notices.length),4,'對家重連不應重播')
 
   await action(first,'提和')
   await click(second,'同意和棋')
@@ -151,21 +217,21 @@ async function online() {
   await button(first,'已確認選序').waitFor()
   await click(second,'我要先手')
   await click(second,'確認選序')
-  await both(p => checkNotice(p,p === second ? '本人開局' : '對家開局'))
+  await labels(second)
   await playThrough(second)
 }
 
 try {
   await once(server.stdout,'data')
   const executablePath = process.env.CHROMIUM_PATH || ['/usr/bin/chromium','/usr/bin/google-chrome'].find(existsSync)
-  browser = await chromium.launch({executablePath})
+  browser = useWebKit ? await webkit.launch({executablePath:webkit.executablePath()}) : await chromium.launch({executablePath})
   await solo(true)
   await solo(true,true)
   await solo(false)
-  console.log('✔ 玩家與 PC 開局，同點重擲、浮窗兩秒、即時走棋、落子前後讀檔')
+  console.log('✔ 電腦對戰首手與每手飛字、同點重擲、即時換手、減少動態、讀檔')
   await online()
   assert.deepEqual(errors,[])
-  console.log('✔ 本人與對家開局，倒數、即時走棋、連線重整與再戰選序')
+  console.log('✔ 線上兩端飛字方向、翻棋與雙照、移形箭頭、常駐起終點、連線重整與再戰選序')
 } finally {
   await browser?.close()
   server.kill()

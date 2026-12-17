@@ -18,7 +18,16 @@ const media: Record<string, string> = {
 }
 const server = createServer()
 const wss = new WebSocketServer({ noServer: true, maxPayload: 4096, perMessageDeflate: false })
-attachRooms(wss)
+const activity = attachRooms(wss)
+if (!dev) {
+  let previous = ''
+  const monitor = setInterval(() => {
+    const counts = JSON.stringify(activity())
+    if (counts !== previous) console.log('Room activity', counts)
+    previous = counts
+  }, 2000).unref()
+  wss.once('close', () => clearInterval(monitor))
+}
 server.on('upgrade', (req, socket, head) => {
   if (dev && req.headers['sec-websocket-protocol'] === 'vite-hmr') return
   const origin = req.headers.origin

@@ -20,7 +20,7 @@ const myTurn = page => page.locator('main .square[data-at="0"][aria-disabled="fa
 const errors = []
 let browser
 
-async function openPage([width,height],{mobile = false,fullscreen = true,dpr = 2,touch = mobile}) {
+async function openPage([width,height],{mobile = false,fullscreen = true,dpr = 2,touch = mobile,nickname}) {
   const page = await browser.newPage({
     viewport:{width,height},isMobile:mobile,hasTouch:touch,deviceScaleFactor:touch ? dpr : 1,locale:'zh-TW',
     userAgent: mobile && dpr === 1 ? devices['Pixel 5'].userAgent : undefined,
@@ -32,6 +32,10 @@ async function openPage([width,height],{mobile = false,fullscreen = true,dpr = 2
     for (const key of ['fullscreenEnabled','webkitFullscreenEnabled']) Object.defineProperty(document,key,{value:false})
     for (const key of ['requestFullscreen','webkitRequestFullscreen']) Object.defineProperty(Element.prototype,key,{value:undefined})
   })
+  await page.addInitScript(name=>{
+    localStorage.setItem('mist-profile-ready','1')
+    if (name) localStorage.setItem('mist-nickname',JSON.stringify(name))
+  },nickname)
   await page.goto(root)
   await page.locator('.cover').waitFor({state:'attached'})
   assert.equal(await page.evaluate(()=>!!document.fullscreenElement),false,'進站時等待使用者點擊')
@@ -151,15 +155,21 @@ async function inspect(page,size,label,insets = [0,0,0,0]) {
           tray.bottom > height-bottom+.5 || tray.left < left-.5 || tray.right > width-right+.5 ||
           (self ? tray.left < middle-.5 : tray.right > middle+.5))
         failures.push((self ? '我方' : '對手') + '損子區位置錯誤')
-      const slots = [...(losses?.querySelectorAll('.lost-slots > span') || [])].map(el=>el.getBoundingClientRect())
-      if (slots.length !== 16 || slots.some((slot,i) =>
-        !slot.width || !slot.height || slot.left < tray.left-.5 || slot.right > tray.right+.5 ||
-        slot.top < tray.top-.5 || slot.bottom > tray.bottom+.5 ||
-        Math.abs(slot.top-slots[i<8 ? 0 : 8].top) > .5 || Math.abs(slot.left-slots[i%8].left) > .5 ||
-        (i%8 > 0 && slot.left < slots[i-1].right-.5) || (i >= 8 && slot.top < slots[i-8].bottom-.5)))
-        failures.push((self ? '我方' : '對手') + '損子需分成兩行，每行 8 顆')
+      const slots = [...losses.querySelectorAll('.lost-stone')]
+      if (losses.querySelector('.lost-slots span:empty')) failures.push('不可保留空棋槽')
+      if (slots.some(el=>{
+        const r = el.getBoundingClientRect()
+        const ratio = parseFloat(getComputedStyle(el).fontSize)/el.offsetWidth
+        return ratio < .45 || ratio > .55 || r.left < tray.left-.5 || r.right > tray.right+.5 ||
+          r.top < tray.top-.5 || r.bottom > tray.bottom+.5
+      })) failures.push('損子字超出內圈或損子溢出')
     }
+    const timer = document.querySelector('.loss-tray .turn-limit')
+    if (!document.querySelector('.network') && timer) failures.push('單機局不應倒數')
     if (document.querySelector('.network')) {
+      const t = timer?.getBoundingClientRect()
+      if (!t?.width || Math.abs(t.left + t.width/2 - middle) > 1 || t.top < wood.bottom-.5 ||
+          t.bottom > height-bottom+.5) failures.push('行棋倒數應在下方正中央')
       if (document.querySelector('.level,.difficulty-picker')) failures.push('線上對戰顯示難度')
     } else if (!document.querySelector('.player .level')?.checkVisibility()) failures.push('難度未常駐')
     if (!document.querySelector('.player.self.active .turn')?.innerText.includes('你的回合')) failures.push('回合提示不明確')
@@ -452,7 +462,8 @@ async function tabletLayout() {
 }
 
 async function online() {
-  const pages = await Promise.all(landscapes.slice(0,2).map(size=>openPage(size,{mobile:true})))
+  const names = ['春江潮水連海平海上明月共','海上明月共潮生灩灩隨波千']
+  const pages = await Promise.all(landscapes.slice(0,2).map((size,i)=>openPage(size,{mobile:true,nickname:names[i]})))
   const plays = new Map(pages.map(page=>[page,[]]))
   await Promise.all(pages.map(async page=>{
     page.on('websocket',socket=>socket.on('framesent',({payload})=>{
@@ -471,17 +482,21 @@ async function online() {
   for (let roll = '開始擲骰'; ; roll = '重新擲骰') {
     await Promise.all(pages.map(page=>button(page,roll).tap()))
     await Promise.all(pages.map(page=>button(page,roll).waitFor({state:'hidden'})))
-    await Promise.all(pages.map(page=>button(page,'重新擲骰').or(page.locator('.network .clock')).waitFor()))
+    await Promise.all(pages.map(page=>button(page,'重新擲骰').or(page.locator('.loss-tray .clock')).waitFor()))
     if (!await button(pages[0],'重新擲骰').isVisible()) break
   }
   const [first,second] = await square(pages[0],0).getAttribute('aria-disabled') === 'false' ? pages : pages.toReversed()
   await myTurn(first)
   await rotateBack(first,portrait,true)
   await myTurn(first)
-  for (const size of landscapes) {
+  for (const size of [[427,240],...landscapes]) {
     await inspect(first,size,'online')
+    const namesFit = await first.locator('main .who strong').evaluateAll(els=>els.map(el=>({
+      name:el.innerText, fits:el.scrollWidth<=el.clientWidth+1 && el.scrollHeight<=el.clientHeight+1,
+    })))
+    assert.deepEqual(namesFit.filter(n=>n.fits).map(n=>n.name).sort(),[...names].sort(),'雙方十二字名牌 '+size)
     await reachable(button(first,'聊天'))
-    await first.locator('.network .clock').waitFor()
+    await first.locator('.loss-tray .clock').waitFor()
   }
   await resize(first,[844,390])
   const grid = first.locator('main .grid')

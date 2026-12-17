@@ -1,7 +1,7 @@
 {
   "name": "mist-banqi",
   "private": true,
-  "version": "2.0.2",
+  "version": "2.1.0",
   "type": "module",
   "engines": {
     "node": ">=22.18"
@@ -14,9 +14,11 @@
     "test": "node --import tsx --test tests/*.test.ts",
     "test:ui": "node tests/browser.mjs",
     "test:progress": "node tests/progress.mjs",
+    "test:profile": "node tests/profile.mjs",
     "test:variants": "node tests/variants.mjs",
     "test:first-turn": "node tests/first-turn.mjs",
     "test:mobile": "node tests/mobile.mjs",
+    "test:loss-layout": "node tests/loss-layout.mjs",
     "test:dialogue": "node tests/dialogue.mjs",
     "test:cast": "node tests/dialogue.mjs --cast",
     "test:jade": "node tests/jade.mjs",
