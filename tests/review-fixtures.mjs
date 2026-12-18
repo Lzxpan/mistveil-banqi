@@ -1,6 +1,6 @@
 // Shared by the Chromium UI checks and the offline replay viewer.
 import assert from 'node:assert/strict'
-import { applyAction } from '../src/game/rules.ts'
+import { applyAction, createMatch } from '../src/game/rules.ts'
 import { replay } from '../src/game/table.ts'
 import { repetitionPlies } from '../src/game/review.ts'
 import { sealDuel } from './progress.mjs'
@@ -25,4 +25,27 @@ export function resignation() {
   delete r.pendingSeals
   r.game.result = {reason:'resign',winner:0}
   return r
+}
+
+// Red captures the general with the marshal. A guard takes the remaining
+// fifteen black pieces as they are revealed along a winding path to B3.
+export function classicSweep(first = 0) {
+  const match = createMatch(first, () => .5, 'classic')
+  const take = (side,rank) => {
+    const i = match.deck.findIndex(p => p.side === side && p.rank === rank)
+    return match.deck.splice(i,1)[0]
+  }
+  const draws = [take('red','king'),take('black','king'),take('red','guard'),take('red','pawn')]
+  match.deck = [...draws,...match.deck.filter(p=>p.side==='black'),...match.deck.filter(p=>p.side==='red')].reverse()
+  const flip = at => ({type:'flip',at})
+  const actions = [flip(0),flip(1),move(0,1),flip(2),flip(31)]
+  let from = 2
+  for (const to of [3,4,5,6,7,15,14,13,12,11,10,9,8,16,17]) {
+    actions.push(flip(to),move(from,to))
+    from = to
+  }
+  const end = actions.reduce((m,a)=>applyAction(m,a),match)
+  assert.deepEqual(end.game.result,{winner:first,reason:'elimination'})
+  assert.deepEqual(replay(end.game,35).game,end.game)
+  return end
 }

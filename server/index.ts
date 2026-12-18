@@ -14,7 +14,7 @@ const media: Record<string, string> = {
   '.html': 'text/html; charset=utf-8', '.css': 'text/css; charset=utf-8',
   '.js': 'text/javascript; charset=utf-8', '.webp': 'image/webp', '.png': 'image/png',
   '.svg': 'image/svg+xml', '.woff': 'font/woff', '.txt': 'text/plain; charset=utf-8',
-  '.mp3': 'audio/mpeg',
+  '.mp3': 'audio/mpeg', '.webmanifest': 'application/manifest+json',
 }
 const server = createServer()
 const wss = new WebSocketServer({ noServer: true, maxPayload: 4096, perMessageDeflate: false })
@@ -50,7 +50,8 @@ if (dev) {
   if (!statSync(root + 'index.html', { throwIfNoEntry: false })) throw new Error('請先執行 npm run build')
   server.on('request', (req, res) => {
     const path = req.url?.split('?')[0] || '/'
-    const file = resolve(root, path === '/' ? 'index.html' : '.' + path)
+    // The mirror hosts the Pages bundle under its original directory as well.
+    const file = resolve(root, '.' + path + (path.endsWith('/') ? 'index.html' : ''))
     const type = media[extname(file)]
     if (req.method !== 'GET' && req.method !== 'HEAD') return res.writeHead(405).end()
     if (!file.startsWith(root) || !type || !statSync(file, { throwIfNoEntry: false })?.isFile()) {

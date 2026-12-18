@@ -35,8 +35,9 @@ function useCopy() {
   return { copied, share }
 }
 
-export function Modal({ title, children, close, wide, notice }: {
+export function Modal({ title, children, close, wide, notice, outcome, mode, backToResult }: {
   title: string, children: ReactNode, close?: () => void, wide?: boolean, notice: string,
+  outcome?: 'win' | 'loss' | 'draw', mode?: string, backToResult?: boolean,
 }) {
   const el = useRef<HTMLDialogElement>(null)
   const portrait = usePortrait()
@@ -62,22 +63,39 @@ export function Modal({ title, children, close, wide, notice }: {
     }
     syncViewport()
     current.showModal()
+    // Keep the result over the board even when the loss tray is tall.
+    const board = outcome && current.closest('.app')?.querySelector('.match .wood')
+    const position = () => {
+      if (!board) return
+      const box = board.getBoundingClientRect()
+      current.style.setProperty('--result-top', box.top + (box.height - current.offsetHeight) / 2 + 'px')
+    }
+    const resize = board && new ResizeObserver(position)
+    if (board && resize) {
+      resize.observe(board)
+      resize.observe(current)
+      position()
+      current.querySelector('h2')?.focus({ preventScroll: true })
+    }
     viewport?.addEventListener('resize', syncViewport)
     viewport?.addEventListener('scroll', syncViewport)
     return () => {
       viewport?.removeEventListener('resize', syncViewport)
       viewport?.removeEventListener('scroll', syncViewport)
+      if (resize) resize.disconnect()
       current.close()
     }
-  }, [portrait])
+  }, [portrait, outcome])
   useEffect(() => { el.current!.scrollTop = 0 }, [title])
   return <dialog ref={el} onCancel={e => { e.preventDefault(); close?.() }}
     onClick={e => { if (e.target === el.current) close?.() }}
-    aria-label={title} className={wide ? 'wide' : ''}>
+    aria-label={title} className={wide ? 'wide' : ''} data-outcome={outcome}>
     <section className="panel">
       <div className="panel-heading">
-        {close && <button className="icon close" aria-label={title === '與對手聊天' ? '關閉聊天' : '關閉'} onClick={close}><X/></button>}
-        <h2 className="ornament">{title}</h2>
+        {backToResult ? <button className="return-result" onClick={close}><ChevronLeft/>返回結果</button> :
+          close && <button className="icon close" aria-label={title === '與對手聊天' ? '關閉聊天' : '關閉'} onClick={close}><X/></button>}
+        {mode && <span className="result-mode">{mode}</span>}
+        <h2 className="ornament" tabIndex={outcome ? -1 : undefined}>{title}</h2>
       </div>
       {children}
       {notice && <div className="toast" role="status">{notice}</div>}

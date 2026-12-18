@@ -92,7 +92,8 @@ async function inspectCover(page,resume) {
       errors.push(size.slice(0,2).join('×') + (resume ? ' 有存檔' : ' 首次') + '封面標題超出畫面 ' + JSON.stringify(title))
     }
     const controls = cover.getByRole('button')
-    assert.equal(await controls.count(),resume ? 7 : 6)
+    assert.equal(await controls.count(),resume ? 8 : 7)
+    await reachable(button(cover,'加到桌面'))
     await reachable(button(cover,'造型與角色'))
     for (const control of await controls.all()) await reachable(control)
   }

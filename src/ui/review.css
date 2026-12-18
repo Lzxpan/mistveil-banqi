@@ -1,8 +1,3 @@
-.end-summary { margin:0 0 12px; text-align:center }
-.end-summary .end-reason { font:600 18px/1.5 var(--serif); color:var(--paper); margin:0 }
-.end-summary .end-count { display:flex; align-items:center; justify-content:center; gap:12px; margin:8px 0 0; font-size:14px; color:#cfdfdc }
-.end-count strong { color:var(--gold); font-size:16px; font-weight:500 }
-.end-count b { color:#fff3d3; font:700 22px/1.4 var(--serif); padding-inline:4px }
 .turning-points {
   padding:9px 10px; background:#06191f73; box-shadow:inset 0 0 0 1px #d9bd7852;
   border-radius:8px; margin:10px 0; font-size:14px; line-height:1.45; text-align:center;
@@ -18,8 +13,96 @@
 .turning-points svg { color:var(--aqua) }
 .replay-title .final-score { font-weight:500; color:#d2e6e4 }
 @media (max-height:570px) {
-  .end-summary .end-reason { font-size:16px }
-  .end-summary .end-count { margin-top:2px }
   .turning-points { margin:6px 0; padding:6px; font-size:13px }
   .turning-points > button { gap:4px }
+}
+
+/* The result is a top-layer dialog. Only the move/quote column scrolls. */
+.app dialog[data-outcome] {
+  --accent:#ffda8e; --glow:#b987423d;
+  --clearance:max(6px,env(safe-area-inset-top));
+  --limit:calc(100dvh - var(--clearance) - max(6px,env(safe-area-inset-bottom)));
+  top:max(var(--clearance),var(--result-top,6px)); bottom:auto; margin:0 auto;
+  width:min(490px,94vw); max-height:var(--limit); overflow:hidden;
+  background:radial-gradient(ellipse at 50% 0,var(--glow),transparent 58%),
+    linear-gradient(150deg,#164343 0%,#08282e 58%,#091e29 100%);
+  border-color:#e4bf7b; box-shadow:0 16px 54px #0009,inset 0 0 0 4px #092329,inset 0 0 0 5px #ecce863d;
+}
+.app dialog[data-outcome=loss] { --accent:#ffc0a5; --glow:#b148323f }
+.app dialog[data-outcome=draw] { --accent:#abf2de; --glow:#5ebfaf33 }
+dialog[data-outcome]::backdrop { background:#03151988; backdrop-filter:none }
+dialog[data-outcome] .panel {
+  display:flex; flex-direction:column; padding:24px; gap:14px;
+  max-height:calc(var(--limit) - 2px); text-align:center; line-height:1.4;
+}
+dialog[data-outcome] .panel > :not(.result-details) { flex:none }
+dialog[data-outcome] .panel-heading {
+  display:block; min-height:0; padding:0; margin:0; border:0; position:static; background:none;
+}
+.result-mode { color:#deeadc; font-size:14px; letter-spacing:.22em; padding-left:.22em }
+dialog[data-outcome] .panel-heading h2.ornament {
+  color:var(--accent); font:600 44px/1.25 var(--serif); margin:4px 0 0; letter-spacing:.16em;
+  gap:24px; padding-left:.16em; text-shadow:0 2px 4px #142122,0 0 18px var(--glow); outline:none;
+}
+dialog[data-outcome] h2.ornament::before,dialog[data-outcome] h2.ornament::after {
+  width:62px; height:10px;
+  background:linear-gradient(90deg,transparent,#e0c68f) left center/80% 1px no-repeat,
+    linear-gradient(45deg,#fff6b9,#b38c53) right center/10px 10px no-repeat;
+  clip-path:polygon(0 40%,84% 40%,92% 0,100% 50%,92% 100%,84% 60%,0 60%);
+}
+.end-reason { margin:0; font:600 19px/1.4 var(--serif); color:var(--paper); text-wrap:balance }
+.end-count { margin-top:12px; font-size:15px; color:#daebe8 }
+.end-count strong { display:block; color:var(--gold); font-size:15px; font-weight:500; margin-bottom:6px }
+.end-count b { color:#fff3d3; font:700 25px/1.25 var(--serif); padding-inline:8px }
+.end-count span { display:inline-block; padding:0 .85em; line-height:1.2 }
+.end-count span+span { border-left:1px solid #8bc7b774 }
+.result-details { overflow:auto; min-height:0; scrollbar-width:thin; overscroll-behavior:contain }
+.result-details:empty { display:none }
+.result-details .turning-points,.result-details .parting { margin:0 }
+.result-details .parting { font:500 15px/1.6 var(--serif); text-wrap:pretty }
+.result-details .parting:not(:first-child) { margin-top:10px }
+.result-details button:focus-visible { outline-offset:-3px }
+.final-move { width:100%; background:#03191d66; padding:9px 12px; border-radius:7px; color:#f8e7c0; font-size:15px }
+.final-move span { color:#a9d5cd; white-space:nowrap; font-size:.9em }
+.final-move svg { margin-left:auto; color:var(--aqua) }
+.result-actions { display:grid; grid-template-columns:1fr 1.14fr 1fr; gap:9px }
+.result-room { display:flex; gap:8px; justify-content:center; align-items:center; font-size:14px; color:var(--aqua) }
+.result-room > span { flex:1 }
+.panel .result-actions button,.panel .result-room button {
+  margin:0; letter-spacing:.02em; padding:8px 4px; gap:.36em; min-height:48px; font-size:16px; white-space:nowrap;
+}
+.panel .result-room button { font-size:14px; width:auto; min-height:40px; padding-inline:12px }
+.panel .result-actions button:focus-visible,.panel .result-room button:focus-visible { outline-offset:1px }
+.return-result { position:absolute; right:12px; top:18px; min-height:42px; color:var(--aqua); gap:2px; padding:0 6px; font-size:14px }
+@media (max-width:600px),(max-width:1024px) and (max-height:570px) {
+  .return-result { top:6px; right:0 }
+}
+@media (max-height:570px),(max-width:475px) {
+  dialog[data-outcome] .panel { padding:14px 18px; gap:8px }
+  dialog[data-outcome] .panel-heading { display:flex; align-items:center; justify-content:center; position:relative }
+  dialog[data-outcome] .panel-heading h2.ornament { font-size:32px; margin:0; gap:10px }
+  dialog[data-outcome] h2.ornament::before,dialog[data-outcome] h2.ornament::after { width:40px }
+  .result-mode { position:absolute; left:0; padding:0; font-size:13px; letter-spacing:.06em }
+  .end-reason { font-size:16px }
+  .end-count { font-size:14px; margin-top:5px }
+  .end-count strong { margin-bottom:3px; font-size:14px }
+  .end-count b { font-size:19px }
+  .panel .result-actions button { font-size:15px; min-height:44px }
+  .result-details .parting { font-size:14px }
+  .final-move { min-height:38px; padding:5px 9px; font-size:14px }
+}
+@media (max-height:340px), (max-width:420px) {
+  dialog[data-outcome] .panel { padding:9px 12px; gap:5px }
+  dialog[data-outcome] .panel-heading h2.ornament { font-size:26px }
+  .end-count { margin-top:2px; font-size:13px }
+  .end-count span { padding:0 .55em }
+  .end-count strong { margin-bottom:1px }
+  .end-count b { font-size:17px }
+  .result-actions,.result-room { gap:5px }
+  .panel .result-room button { min-height:34px; padding:4px 8px }
+  .panel .result-actions button { min-height:40px; font-size:14px }
+}
+@media (max-width:420px) {
+  .result-actions svg, .result-room svg,dialog[data-outcome] h2.ornament::before,dialog[data-outcome] h2.ornament::after { display:none }
+  .result-room { font-size:13px }
 }

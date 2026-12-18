@@ -1,7 +1,7 @@
 {
   "name": "mist-banqi",
   "private": true,
-  "version": "2.1.0",
+  "version": "2.1.1",
   "type": "module",
   "engines": {
     "node": ">=22.18"
@@ -14,6 +14,7 @@
     "test": "node --import tsx --test tests/*.test.ts",
     "test:ui": "node tests/browser.mjs",
     "test:progress": "node tests/progress.mjs",
+    "test:install": "node tests/install.mjs",
     "test:profile": "node tests/profile.mjs",
     "test:variants": "node tests/variants.mjs",
     "test:first-turn": "node tests/first-turn.mjs",

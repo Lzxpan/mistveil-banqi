@@ -12,7 +12,7 @@ import { fixture } from './touch-fixture.mjs'
 const port = process.env.TEST_PORT || 3534
 const engine = process.env.TEST_ENGINE === 'webkit' ? webkit : chromium
 const sizes = [[427,240],[568,320],[640,360],[844,390],[1280,720],[1366,768],[1920,1080]]
-const counts = [[0,0],[1,0],[4,4],[5,5],[8,8],[12,7],[16,1],[16,16]]
+const counts = [[16,1],[1,16],[12,7],[7,12],[0,0],[1,0],[4,4],[5,5],[8,8],[16,16]]
 const ranks = 'king guard elephant rook horse cannon pawn guard elephant rook horse cannon pawn pawn pawn pawn'.split(' ')
 const server = spawn(process.execPath,['server/index.ts'],{env:{...process.env,PORT:port},stdio:['ignore','pipe','inherit']})
 let browser
@@ -52,13 +52,19 @@ try {
           if (Math.abs(face.width-face.height)>1 || face.width>player.width+1 ||
               face.top<player.top-.5 || face.bottom>player.bottom+.5) errors.push('頭像形狀或位置錯誤')
         }
+        let diameter, font
         const diameters = Array.from(document.querySelectorAll('.losses'),side=>{
           const box = rect(side)
           let previous
           const rows = new Set()
           for (const piece of side.querySelectorAll('.lost-stone')) {
             const r = rect(piece)
-            const ratio = parseFloat(getComputedStyle(piece).fontSize)/r.width
+            const size = parseFloat(getComputedStyle(piece).fontSize)
+            const ratio = size/r.width
+            diameter ??= r.width
+            font ??= size
+            if (Math.abs(r.width-diameter)>.05 || Math.abs(size-font)>.05)
+              errors.push('全盤損子必須等大，字級也必須相同')
             if (r.top<wood.bottom-.5 || r.bottom>innerHeight+.5 || r.left<box.left-.5 ||
                 r.right>box.right+.5 || r.top<rect(side.querySelector('.loss-title')).bottom-.5)
               errors.push('損子與標題重疊或超界')

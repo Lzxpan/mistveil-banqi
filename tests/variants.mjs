@@ -168,16 +168,16 @@ async function classicSolo(page) {
   assert.equal(end.previous.game.result.reason,'repetition')
   assert.equal(end.classicStats.normal.draw,1)
   assert.deepEqual(end.stats,played.stats)
-  await click(page,'回看棋譜')
+  await click(page,'回顧棋局')
   await classicBoard(modal)
   await click(page,'回到開局')
   assert.equal(await modal.locator('.open').count(),0)
   await click(page,'最新一步')
   assert.equal(await modal.getByRole('slider').inputValue(),'15')
   await snapshot(page,'classic-history',phone)
-  await click(page,'關閉')
-  await click(page,'對局結果')
-  await click(page,'再戰一局')
+  await click(page,'返回結果')
+  await page.getByRole('dialog',{name:'和棋'}).waitFor()
+  await click(page,'再玩一局')
   await button(page,'開始擲骰').waitFor()
   assert.equal((await readSave(page)).current.match.game.variant,'classic')
   await rollFirst(page)
@@ -212,6 +212,7 @@ async function checkLossTray(page) {
   assert.ok(bounds.x >= 0 && bounds.x + bounds.width <= width && bounds.y + bounds.height <= height,
     '雙方損子區須完整可見')
   const mid = wood.x + wood.width / 2
+  let diameter
   for (const self of [false,true]) {
     const side = tray.locator(self ? '.losses.self' : '.losses:not(.self)')
     const box = await side.boundingBox()
@@ -223,6 +224,8 @@ async function checkLossTray(page) {
     assert.equal(pieces.length,self ? 1 : 16)
     const rows = new Set()
     pieces.forEach((rect,i)=>{
+      diameter ??= rect.width
+      assert.ok(Math.abs(diameter-rect.width)<.05,'經典吃光局雙方的 16 與 1 顆損子必須等大')
       assert.ok(rect.left >= box.x - 1 && rect.right <= box.x + box.width + 1 &&
         rect.top >= box.y - 1 && rect.bottom <= box.y + box.height + 1,'損子不可超出所屬區域')
       rows.add(Math.round(rect.top))
@@ -271,16 +274,17 @@ async function captureOrder() {
   await square(page,16).tap()
   await square(page,8).tap()
   await page.getByRole('dialog',{name:'勝利'}).waitFor()
-  await click(page,'查看盤面')
+  // The result dialog keeps the final loss tray rendered behind its backdrop.
+  await page.locator('.end-reason').filter({hasText:'對手棋子已全數被吃'}).waitFor()
   assert.deepEqual(await rival.allTextContents(),[...expected,'將'])
   assert.deepEqual(await own.allTextContents(),['仕'])
-  await page.getByRole('group',{name:/對手被吃掉 16 枚/}).waitFor()
-  await page.getByRole('group',{name:/我方被吃掉 1 枚/}).waitFor()
+  await page.locator('main [role=group][aria-label^="對手被吃掉 16 枚"]').waitFor()
+  await page.locator('main [role=group][aria-label^="我方被吃掉 1 枚"]').waitFor()
   for (const viewport of [desktop,{width:1366,height:768},phone,{width:568,height:320}]) {
     await snapshot(page,'losses-' + viewport.width,viewport,false)
     await checkLossTray(page)
   }
-  await action(page,'棋譜')
+  await click(page,'回顧棋局')
   const black = page.locator('dialog .captured .black')
   assert.equal(await black.innerText(),[...expected,'將'].join(' '))
   await click(page,'上一步')
@@ -414,7 +418,7 @@ async function sealHints(page) {
   assert.equal(win.stats.normal.win,1)
   assert.equal(win.dualStats.normal.win,0)
   assert.deepEqual(win.previous.game,sealDuel(true).game)
-  await click(page,'回看棋譜')
+  await click(page,'回顧棋局')
   await modal.locator('.replay-title').filter({hasText:/5 比 4/}).waitFor()
   assert.equal(await modal.locator('.sealed,.current-seal,.route-next').count(),0)
   await click(page,'回到開局')
@@ -534,7 +538,7 @@ async function friendRoom() {
     assert.equal(save.current.match.game.variant,'seals')
     assert.equal(save.previous,null)
   }
-  await Promise.all([host,guest].map(p=>click(p,'再戰一局')))
+  await Promise.all([host,guest].map(p=>click(p,'再玩一局')))
   await click(host,'我要先手')
   await click(host,'確認選序')
   await click(guest,'我要後手')

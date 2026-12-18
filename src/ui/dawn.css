@@ -122,3 +122,16 @@
   .cover:has(.continue) { gap:2.5svh }
   .cover:has(.continue) .cover-title { --size:min(82vw,54svh) }
 }
+
+.install-help ol { margin:0; padding-left:1.5em }
+.install-help li + li { margin-top:.4em }
+.install-help .lucide { width:1.1em; height:1.1em; vertical-align:-.15em; color:var(--gold) }
+.install-help p:last-of-type { margin-top:1em; color:var(--dim); font-size:.92em }
+@media (max-height:295px) and (orientation:landscape) {
+  .cover, .cover:has(.continue) {
+    gap:1.6svh; padding-block:max(5px,env(safe-area-inset-top)) max(5px,env(safe-area-inset-bottom));
+  }
+  .cover:has(.continue) .english { display:none }
+  .entrances { gap:5px }
+  .entrances button { min-height:clamp(36px,15.5svh,44px) }
+}

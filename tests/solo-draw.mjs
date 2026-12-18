@@ -39,8 +39,12 @@ const read = page=>page.evaluate(()=>JSON.parse(sessionStorage.getItem('mist-pra
 async function visit(local) {
   const p=await browser.newPage({viewport:{width:640,height:360},hasTouch:true,isMobile:true})
   p.on('pageerror',e=>errors.push(e.message))
-  p.setDefaultTimeout(6000)
+  p.setDefaultTimeout(12000)
   await p.addInitScript(data=>{
+    new MutationObserver(() => {
+      if (document.querySelector('.rival-target')) window.replyAt ??= performance.now()
+      if (document.querySelector('dialog[open][aria-label="凌霜提和"]')) window.offerAt ??= performance.now()
+    }).observe(document,{subtree:true,childList:true,attributes:true,attributeFilter:['open','class']})
     sessionStorage.setItem('mist-entered','1')
     if(!sessionStorage.getItem('mist-practice-v2'))sessionStorage.setItem('mist-practice-v2', JSON.stringify(data))
     localStorage.setItem('mist-preferences', JSON.stringify({music:false,sound:false,quality:'low',motion:false,autoFullscreen:false}))
@@ -75,6 +79,8 @@ try {
     for(const accept of [true,false]) {
       const p=await visit(fixture(variant,1,24))
       await dlg(p,'凌霜提和').waitFor()
+      const trace = await p.evaluate(() => window.offerAt - window.replyAt)
+      assert.ok(trace >= 1450, '電腦提和前應保留 1.5 秒供玩家看棋路，實際 ' + trace + ' ms')
       const before=await read(p)
       assert.equal(before.match.game.history.length,1)
       assert.ok(before.drawOffer)

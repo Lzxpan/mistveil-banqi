@@ -1,8 +1,8 @@
-import { memo, useLayoutEffect, useRef, type CSSProperties, type ReactNode } from 'react'
+import { memo, useLayoutEffect, useMemo, useRef, type CSSProperties, type ReactNode } from 'react'
 import { Check, ChevronDown } from 'lucide-react'
 import type { Difficulty } from '../game/ai.ts'
 import { formatMove, levels, position, sideName, spells } from '../game/table.ts'
-import { glyph, isLegacy, isPiece, winScore, type Game, type MoveRecord, type Seat, type Side } from '../game/rules.ts'
+import { glyph, isLegacy, isPiece, winScore, type Game, type MoveRecord, type Piece, type Seat, type Side } from '../game/rules.ts'
 import type { Threat } from './Variants.tsx'
 import { Jewel } from './Board.tsx'
 
@@ -58,25 +58,37 @@ export function ThreatButton({ game, lines, expanded, selected, toggle }: {
   </button>
 }
 
+type Loss = { piece: Piece, ply: number }
+
 export function LossTray({ history, sides, seat, timer }: {
   history: MoveRecord[], sides: Game['sides'], seat: Seat, timer: ReactNode
 }) {
-  return <div className="loss-tray">
-    <Losses history={history} side={sides[1 - seat]} self={false}/>
-    {timer}
-    <Losses history={history} side={sides[seat]} self/>
-  </div>
-}
-
-// Rebuilding the tray from public captures keeps the order after reconnect or reload.
-const Losses = memo(function Losses({ history, side, self }: {
-  history: MoveRecord[], side: Side | null, self: boolean
-}) {
+  // Both sides share the diameter that fits the fuller tray. Reconstruct the
+  // lists in capture order from public history, including after a reconnect.
+  const losses = useMemo(() => {
+    const lists: Record<Side, Loss[]> = { red: [], black: [] }
+    history.forEach(({ captured }, ply) => {
+      if (captured) lists[captured.side].push({ piece: captured, ply })
+    })
+    return lists
+  }, [history])
+  const count = Math.max(1, losses.red.length, losses.black.length)
   const previous = useRef(history.length)
   const newest = history.length === previous.current + 1 ? history.length - 1 : -1
   useLayoutEffect(() => { previous.current = history.length }, [history])
-  const lost = history.flatMap(({ captured }, ply) =>
-    captured && captured.side === side ? [{ piece: captured, ply }] : [])
+  return <div className="loss-tray" style={{
+    '--count': count, '--columns': Math.ceil(count / 2),
+  } as CSSProperties}>
+    <Losses losses={losses} newest={newest} side={sides[1 - seat]} self={false}/>
+    {timer}
+    <Losses losses={losses} newest={newest} side={sides[seat]} self/>
+  </div>
+}
+
+const Losses = memo(function Losses({ losses, newest, side, self }: {
+  losses: Record<Side, Loss[]>, newest: number, side: Side | null, self: boolean
+}) {
+  const lost = side ? losses[side] : []
   // Keep both halves intact when the available width calls for two rows.
   const columns = Math.ceil(lost.length / 2)
   return <div className={'losses' + (self ? ' self' : '')} role="group"
@@ -85,9 +97,7 @@ const Losses = memo(function Losses({ history, side, self }: {
       {side && <span className={'camp ' + side}>{side === 'red' ? '紅方' : '黑方'}</span>}
       {self ? '我方' : '對手'}損子 <b>{lost.length}/16</b>
     </div>
-    <div className="lost-slots" aria-hidden="true" style={{
-      '--count': Math.max(1, lost.length), '--columns': Math.max(1, columns),
-    } as CSSProperties}>
+    <div className="lost-slots" aria-hidden="true">
       {[lost.slice(0, columns), lost.slice(columns)].map((row, index) => row.length > 0 &&
         <span className="lost-row" key={index}>{row.map(({ piece, ply }) =>
           <span key={ply} className={'lost-stone ' + side + (ply === newest ? ' recent' : '')}>{glyph(piece)}</span>)}

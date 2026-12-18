@@ -1,10 +1,11 @@
-// Run against the production build. Only local dice are scripted. Both online
+// Run against the production build. Script local dice and isolated worker timing. Online
 // clients use the loopback server's rolls, turn clock and rematch preferences.
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 import { once } from 'node:events'
 import { existsSync } from 'node:fs'
 import { chromium, webkit } from 'playwright-core'
+import { freshGame } from '../src/game/storage.ts'
 import { action, button, click, enter, reloadBoard } from './navigation.mjs'
 
 const useWebKit = process.env.ENGINE === 'webkit'
@@ -32,6 +33,9 @@ async function newPlayer(mobile, online = false) {
     new MutationObserver(() => {
       const cue = document.querySelector('.first-turn')
       const arrow = document.querySelector('.rival-path')
+      if (!window.firstReply && document.querySelector('main .rival-target')) {
+        window.firstReply = { at:performance.now(), covered:!!cue }
+      }
       if (path && !arrow) window.notices.at(-1).arrow = performance.now() - window.notices.at(-1).start
       path = arrow
       if (cue === previous) return
@@ -139,6 +143,12 @@ async function solo(human, noMove = false) {
   const expected = human ? ['我方回合','對方回合','我方回合'] : ['對方回合','我方回合']
   await p.waitForFunction(n => window.notices.length >= n, expected.length)
   assert.deepEqual(await p.evaluate(() => window.notices.map(n => n.label)),expected)
+  const { before, reply, after } = await p.evaluate(() => ({
+    before:window.notices.at(-2), reply:window.firstReply, after:window.notices.at(-1),
+  }))
+  assert.ok(before.duration >= 1950, '電腦動棋前的浮窗應顯示完整兩秒，實際 ' + before.duration + ' ms')
+  assert.ok(reply.at > before.start + before.duration && !reply.covered, '電腦落子時不可有浮窗')
+  assert.ok(after.start - reply.at >= (human ? 1450 : 1700), '翻棋後須留足 1.5 秒辨識棋路')
   await checkDuration(p)
   assert.ok(await p.locator('main .rival-target').count() >= 1,'電腦步驟應持續標示')
   if (human) {
@@ -149,12 +159,113 @@ async function solo(human, noMove = false) {
   await p.close()
 }
 
+// Keep real React rendering and practice persistence. Control only the worker
+// response so both orderings can be verified independently of the machine.
+async function computerTiming(slow, terminal = false) {
+  const p = await browser.newPage({viewport:{width:844,height:390},hasTouch:true})
+  p.setDefaultTimeout(useWebKit ? 25000 : 7500)
+  p.on('pageerror',error => errors.push(error.message))
+  const local = freshGame('hard', 'classic')
+  local.opening = false
+  local.dice = null
+  local.match.deck = []
+  const {game} = local.match
+  game.sides = ['red','black']
+  game.turn = 1
+  game.board.fill(null)
+  game.board[9] = {side:'black',rank:'rook'}
+  game.board[10] = {side:'red',rank:'pawn'}
+  if (!terminal) game.board[31] = {side:'red',rank:'king'}
+  await p.addInitScript(({local,slow})=>{
+    sessionStorage.setItem('mist-entered','1')
+    sessionStorage.setItem('mist-practice-v2',JSON.stringify(local))
+    localStorage.setItem('mist-preferences',JSON.stringify({quality:'low',motion:false,sound:false,music:false,voice:false,voiceConfigured:true}))
+    window.timeline = {}
+    new MutationObserver(() => {
+      const now = performance.now()
+      if (document.querySelector('.rival-path')) window.timeline.trace ??= now
+      if (document.querySelector('dialog[open]')) window.timeline.summary ??= now
+      if (document.querySelector('.first-turn[data-self=true]')) window.timeline.self ??= now
+    }).observe(document,{childList:true,subtree:true,attributes:true,attributeFilter:['open']})
+    window.Worker = class {
+      postMessage({id}) {
+        window.reply = () => this.onmessage({data:{id,action:{type:'move',from:9,to:10}}})
+        if (!slow) window.reply()
+      }
+      terminate() {}
+    }
+  },{local,slow})
+  await p.goto('http://127.0.0.1:' + port)
+  const cue = notice(p)
+  const arrow = p.locator('main .rival-path')
+  const plies = () => p.evaluate(()=>JSON.parse(sessionStorage.getItem('mist-practice-v2')).match.game.history.length)
+  await cue.filter({hasText:'對方回合'}).waitFor()
+  await p.waitForFunction(()=>!!window.reply)
+  assert.equal(await plies(),0,'復局時快速運算不可先落子')
+  if (slow && !useWebKit) {
+    // Reproduce a visible WebKit board that stops issuing animation frames
+    // after the plaque goes away. DOM timers and the worker still run.
+    await p.evaluate(() => { window.requestAnimationFrame = () => 0 })
+  }
+  if (!terminal && !slow) {
+    await p.evaluate(() => {
+      Object.defineProperty(document,'hidden',{value:true,configurable:true})
+      document.dispatchEvent(new Event('visibilitychange'))
+    })
+    await cue.waitFor({state:'detached'})
+    await p.waitForTimeout(2050)
+    assert.equal(await plies(),0,'背景中的棋局不可偷偷落子')
+    await p.evaluate(() => {
+      delete document.hidden
+      document.dispatchEvent(new Event('visibilitychange'))
+    })
+    await cue.waitFor()
+  }
+  await cue.waitFor({state:'detached'})
+  if (slow) {
+    assert.equal(await plies(),0,'等待較慢的電腦回覆')
+    await p.evaluate(()=>{
+      window.timeline.reply = performance.now()
+      window.reply()
+    })
+  }
+  await arrow.waitFor()
+  assert.equal(await plies(),1)
+  assert.equal(await cue.count(),0,'棋路不可被浮窗遮住')
+  if (terminal) {
+    await p.locator('dialog[open]').waitFor()
+    const times = await p.evaluate(()=>window.timeline)
+    assert.ok(times.summary - times.trace >= 1450,'決勝手仍要先展示棋路 ' + JSON.stringify(times))
+    assert.equal(times.self,undefined,'決勝手後不應提示輪到我方')
+  } else if (slow) {
+    const times = await p.evaluate(()=>window.timeline)
+    assert.ok(times.trace - times.reply < 1500,'慢速運算完成後不額外等兩秒 ' + JSON.stringify(times))
+    // Playwright's automatic stability check waits for two animation frames,
+    // which can miss the whole input window on a static WebKit board.
+    for (const at of [31,30]) {
+      const {x,y,width,height} = await p.locator('main [data-at="' + at + '"]').boundingBox()
+      await p.touchscreen.tap(x + width/2,y + height/2)
+    }
+    await cue.filter({hasText:'對方回合'}).waitFor()
+    assert.equal(await arrow.count(),0)
+    await cue.waitFor({state:'detached'})
+    assert.equal(await p.evaluate(()=>window.timeline.self),undefined,'提早行棋應取消上一步的我方提示')
+  } else {
+    await cue.filter({hasText:'我方回合'}).waitFor()
+    const times = await p.evaluate(()=>window.timeline)
+    assert.ok(times.self - times.trace >= 1450,'我方浮窗出現前應展示完整棋路 ' + JSON.stringify(times))
+    assert.equal(await arrow.count(),0)
+  }
+  await p.close()
+}
+
 async function online() {
   const players = await Promise.all([newPlayer(false,true),newPlayer(true,true)])
   const both = fn => Promise.all(players.map(fn))
   await both(p => click(p,'快速配對'))
   for (let label = '開始擲骰'; ; label = '重新擲骰') {
     await both(p => click(p,label))
+    await both(p => button(p,label).waitFor({state:'hidden'}))
     const p = players[0]
     await notice(p).or(button(p,'重新擲骰')).waitFor()
     if (await notice(p).isVisible()) break
@@ -211,7 +322,7 @@ async function online() {
 
   await action(first,'提和')
   await click(second,'同意和棋')
-  await both(p => click(p,'再戰一局'))
+  await both(p => click(p,'再玩一局'))
   await click(first,'我要後手')
   await click(first,'確認選序')
   await button(first,'已確認選序').waitFor()
@@ -229,6 +340,10 @@ try {
   await solo(true,true)
   await solo(false)
   console.log('✔ 電腦對戰首手與每手飛字、同點重擲、即時換手、減少動態、讀檔')
+  await computerTiming(false)
+  await computerTiming(true)
+  await computerTiming(false,true)
+  console.log('✔ 經典暗棋快速與慢速電腦、背景中斷、提前回應、決勝棋路')
   await online()
   assert.deepEqual(errors,[])
   console.log('✔ 線上兩端飛字方向、翻棋與雙照、移形箭頭、常駐起終點、連線重整與再戰選序')

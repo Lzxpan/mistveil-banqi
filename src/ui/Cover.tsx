@@ -1,6 +1,7 @@
 import { Palette, BookOpen, Maximize, Minimize, MoreHorizontal, RotateCw, Smartphone, Music2, Music4, Play, Settings, Swords, Users } from 'lucide-react'
 import { useLayoutEffect, useRef, type CSSProperties } from 'react'
 import type { usePhoneScreen } from './screen.ts'
+import { InstallButton } from './InstallButton.tsx'
 import './orientation.css'
 
 export function tabFlag(key: string) {
@@ -47,6 +48,7 @@ export function Cover({ atelier, resume, ready, music, enter, start, online, rul
     <div className="cover-tools">
       <button onClick={atelier}><Palette/>造型與角色</button>
       <button onClick={rules}><BookOpen/>玩法說明</button>
+      <InstallButton/>
       <button aria-label={music ? '關閉配樂' : '開啟配樂'} aria-pressed={music} onClick={toggleMusic}>
         {music ? <Music4/> : <Music2/>}{music ? '配樂' : '配樂關'}
       </button>

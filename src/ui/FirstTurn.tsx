@@ -1,5 +1,6 @@
 import { useLayoutEffect, useRef, useState } from 'react'
-import { HEIGHT, WIDTH, type Game, type Seat, type Action } from '../game/rules.ts'
+import { HEIGHT, WIDTH, type Game, type Seat, type Action, type MoveRecord } from '../game/rules.ts'
+import { travelTime } from '../game/motion.ts'
 import { turnIndex } from '../protocol.ts'
 import './first-turn.css'
 
@@ -11,6 +12,9 @@ type Opening = {
   preparing: boolean
   active: boolean
   portrait: boolean
+  motion: boolean
+  onComputerShown: () => void
+  onTracing?: (active: boolean) => void
 }
 
 type Move = Extract<Action, { type: 'move' }>
@@ -29,35 +33,73 @@ function MoveArrow({ from, to }: Move) {
   </svg>
 }
 
-// Only this overlay updates on timeout. A fast reply unmounts its predecessor,
-// including both timers, without waiting for either animation to finish.
-function TurnFlight({ self, move }: { self: boolean, move: Move | null }) {
-  const [phase, setPhase] = useState(move ? 'arrow' : 'label')
-  const arrow = !!move
+const traceMs = 1500
+export const computerTraceTime = (last: MoveRecord, motion: boolean) => travelTime(last, motion) + traceMs
+
+type Flight = {
+  self: boolean
+  move: Move | null
+  computerTrace: number
+  terminal: boolean
+  onShown?: () => void
+  onTracing?: (active: boolean) => void
+}
+
+// Keep the online arrow and label simultaneous. In solo play the player can
+// reply while watching the trace, cancelling this entire keyed sequence.
+function TurnFlight({ self, move, computerTrace, terminal, onShown, onTracing }: Flight) {
+  const [phase, setPhase] = useState(computerTrace > traceMs ? 'moving' : computerTrace ? 'trace' : 'label')
+  const [onlineArrow, showOnlineArrow] = useState(!!move && !computerTrace)
+  const tracing = phase === 'moving' || phase === 'trace'
   useLayoutEffect(() => {
-    const timer = window.setTimeout(() => setPhase('done'), 2000)
-    const path = arrow ? window.setTimeout(() => setPhase('label'), 1500) : undefined
-    return () => {
-      window.clearTimeout(timer)
-      window.clearTimeout(path)
+    if (!tracing || !onTracing) return
+    onTracing(true)
+    return () => onTracing(false)
+  }, [tracing, onTracing])
+  useLayoutEffect(() => {
+    if (!onlineArrow) return
+    const timer = window.setTimeout(() => showOnlineArrow(false), traceMs)
+    return () => window.clearTimeout(timer)
+  }, [onlineArrow])
+  useLayoutEffect(() => {
+    if (phase === 'done') {
+      // React has removed the plaque. Prefer the next frame, but WebKit
+      // can stop sending frames for seconds on a visible, static board.
+      if (!onShown) return
+      const cancel = () => {
+        cancelAnimationFrame(frame)
+        window.clearTimeout(fallback)
+      }
+      const release = () => { cancel(); onShown() }
+      const frame = requestAnimationFrame(release)
+      const fallback = window.setTimeout(release, 80)
+      return cancel
     }
-  }, [arrow])
+    // Measure the 1.5 s from when the trace is mounted, so a late frame
+    // during the preceding animation cannot eat into the reading time.
+    const timer = phase === 'moving'
+      ? window.setTimeout(() => setPhase('trace'), computerTrace - traceMs)
+      : phase === 'trace'
+        ? window.setTimeout(() => setPhase(terminal ? 'done' : 'label'), traceMs)
+        : window.setTimeout(() => setPhase('done'), 2000)
+    return () => window.clearTimeout(timer)
+  }, [phase, computerTrace, terminal, onShown])
   if (phase === 'done') return null
   // Shift the plaque down a row so it doesn't cover the centre of a crossing.
   const middle = WIDTH * HEIGHT / 2
-  const crossing = move && (move.from < middle) !== (move.to < middle)
-  return <div className="turn-flight">
-    {move && phase === 'arrow' && <MoveArrow {...move}/>}
-    <div className="first-turn" role="status" data-self={self} data-crossing={crossing}>
+  const crossing = !computerTrace && move && (move.from < middle) !== (move.to < middle)
+  return <div className="turn-flight" data-tracing={tracing}>
+    {move && (onlineArrow || phase === 'trace') && <MoveArrow {...move}/>}
+    {phase === 'label' && <div className="first-turn" role="status" data-self={self} data-crossing={crossing}>
       {self ? '我方回合' : '對方回合'}
-    </div>
+    </div>}
   </div>
 }
 
-export function useFirstTurn({ id, seat, game, preparing, active, portrait }: Opening) {
+export function useFirstTurn({ id, seat, game, preparing, active, portrait, online, motion, onComputerShown, onTracing }: Opening) {
   const previous = useRef<{ id: string, ply: number } | null>(null)
   const [live, setLive] = useState(false)
-  const visible = active && !portrait && !game.result
+  const visible = active && !portrait
   // Dice / rematch selection precedes move zero. A reconnect or restored
   // snapshot seeds the baseline. Passes change the turn without moving a piece.
   const ply = preparing ? -1 : turnIndex(game)
@@ -67,8 +109,16 @@ export function useFirstTurn({ id, seat, game, preparing, active, portrait }: Op
     setLive(visible && ply >= 0 && last?.id === id && ply === last.ply + 1)
   }, [id, ply, visible])
 
-  if (!live || !visible || preparing) return null
+  if (!visible || preparing) return null
+  // An interrupted or restored computer turn still needs a full *visible*
+  // cue before the pending move. Never replay a previously completed move.
+  const computer = !online && game.turn !== seat && !game.result
+  if (!live && !computer) return null
   const last = game.skips?.at(-1)?.ply === game.history.length ? undefined : game.history.at(-1)
-  const move = last && last.seat !== seat && last.action.type === 'move' ? last.action : null
-  return <TurnFlight key={id + '/' + ply} self={game.turn === seat} move={move}/>
+  const reply = last?.seat !== seat ? last : undefined
+  if (game.result && (online || !reply || ['resign', 'agreement'].includes(game.result.reason))) return null
+  return <TurnFlight key={id + '/' + ply} self={game.turn === seat}
+    move={reply?.action.type === 'move' ? reply.action : null} terminal={!!game.result}
+    computerTrace={!online && reply ? computerTraceTime(reply, motion) : 0}
+    onShown={computer ? onComputerShown : undefined} onTracing={onTracing}/>
 }

@@ -46,7 +46,7 @@ const assets = ['art/valley.webp', ...castFiles, ...['art/players', 'art/realms'
   readdirSync('dist/' + dir).filter(f => /\.(?:webp|mp3)$/.test(f)).map(file => dir + '/' + file)
 )].map(path => `<script type="${mime[extname(path)]}" id="asset-${path}">${embed('/' + path)}</script>`).join('')
 const notices = text('dist/THIRD_PARTY.txt') + '\n' + text('dist/fonts/wenkai-LICENSE.txt')
-html = html.replace(/<link rel="preload"[^>]+>/g, '')
+html = html.replace(/<link rel="(?:preload|manifest|apple-touch-icon)"[^>]+>/g, '')
   .replace('/mark.svg', embed)
   .replace(js[0], () => '<script type="module">' + script + '</script>')
   .replace(css[0], () => '<style>:root{' + images + '}' + styles + '</style>')

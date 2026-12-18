@@ -143,7 +143,7 @@ main.match {
 .loss-tray:not(:has(.lost-stone)) .turn-limit { top:calc((100% - var(--title)) / 2) }
 .loss-tray:not(:has(.lost-stone))::after { display:none }
 .lost-stone.recent { animation:arrive .22s ease-out }
-@keyframes arrive { from { opacity:.2; transform:scale(.8) } }
+@keyframes arrive { from { opacity:.2 } }
 @container (height < 110px) {
   .difficulty-picker { grid-template-columns:auto repeat(3,1fr); gap:1.4cqw; width:97% }
   .difficulty-picker strong { grid-column:auto; font-size:clamp(12px,2.6cqw,20px) }
@@ -337,8 +337,6 @@ main.match .table > :is(.master-talk,.threat-list) {
   .phone-tools:has([aria-pressed]) span { display:none }
 }
 @container (height < 410px) {
-  .rail-tools:has(.again):has(.chat-control) { gap:1px }
-  .rail-tools:has(.again):has(.chat-control) button { min-height:24px; height:min(8cqh,32px) }
   .match .rival-skills span:not(.spell-art) { display:none }
   .match .rival-skills .spent::before {
     content:''; position:absolute; height:2px; width:84%; background:#ffeac8; transform:rotate(-45deg); z-index:1;

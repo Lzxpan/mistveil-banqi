@@ -1,11 +1,10 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { applyAction, createMatch, glyph, isLegacy, legalActions, nextSeal, PATHS, positionKey, type Action, type Game, type Match, type MoveRecord, type Piece, type Seat, type Skill, type Variant } from './rules.ts'
 import { readAppearance } from '../appearance.ts'
 import type { Difficulty } from './ai.ts'
 import type { SearchRequest, SearchResult } from './worker.ts'
 import { diceLeader, endOfRoll, rollAgainstComputer } from './dice.ts'
 import { acceptsDraw } from './draw.ts'
-import { travelTime } from './motion.ts'
 import {
   CHANNEL, asPractice, beforeFirstRoll, blankStats, freshGame, getPractice, progress, sameVersion,
   savePractice, unavailable, type Local, type Progress, type Totals,
@@ -230,7 +229,26 @@ type SoloView = ReturnType<typeof savedDetails> & {
   warning: string
 }
 
-export function useComputer(enabled: boolean, motion = true) {
+// The worker and the visible turn cue run concurrently. Whichever finishes
+// first waits for the other, scoped to this position and uninterrupted view.
+function createTurnCue() {
+  let shown = false
+  let waiting: (() => void) | undefined
+  return {
+    finish() {
+      shown = true
+      waiting?.()
+      waiting = undefined
+    },
+    after(fn: () => void) {
+      if (shown) fn()
+      else waiting = fn
+    },
+    cancel() { waiting = undefined },
+  }
+}
+
+export function useComputer(enabled: boolean) {
   const [view, setView] = useState<SoloView>(() => ({
     local: freshGame(), previous: null, stats: blankStats(), dualStats: blankStats(), classicStats: blankStats(),
     ready: false, busy: false, practice: false, conflict: false, warning: '',
@@ -445,36 +463,40 @@ export function useComputer(enabled: boolean, motion = true) {
   }
 
   const [engine] = useState(createComputerSearch)
+  const [visible, setVisible] = useState(() => !document.hidden)
+  useLayoutEffect(() => {
+    const refresh = () => setVisible(!document.hidden)
+    document.addEventListener('visibilitychange', refresh)
+    refresh()
+    return () => document.removeEventListener('visibilitychange', refresh)
+  }, [])
+  const cue = useMemo(createTurnCue, [game, enabled, visible, conflict])
   const canPrepare = enabled && ready && !conflict && !game.result
   useEffect(() => {
     if (canPrepare) engine.prepare()
     return engine.stop
   }, [engine, canPrepare])
   useEffect(() => {
-    if (opening || !playing || game.turn !== 1 || game.result) return
-    // Search during the player's animation instead of imposing a fixed think time.
-    const earliest = performance.now() + travelTime(game.history.at(-1), motion)
-    let timer = window.setTimeout(() => {
+    if (opening || !playing || !visible || game.turn !== 1 || game.result) return
+    const timer = window.setTimeout(() => {
       engine.stop()
       receive()
     }, 7000)
     function receive(action?: Action, resign?: boolean, offerDraw?: boolean) {
       window.clearTimeout(timer)
       // commit also checks the captured local object and its persisted revision.
-      const respond = () => {
-        if (active.current) void commit(local, current =>
+      cue.after(() => {
+        if (active.current && !document.hidden) void commit(local, current =>
           advanceLocal(current, computerReply(current.match, action, resign), offerDraw))
-      }
-      const delay = earliest - performance.now()
-      if (delay > 0) timer = window.setTimeout(respond, delay)
-      else respond()
+      })
     }
     const cancel = engine.search(game, level, receive)
-    return () => { cancel(); window.clearTimeout(timer) }
-  }, [local, game, playing, level, opening, commit, engine, motion])
+    return () => { cancel(); cue.cancel(); window.clearTimeout(timer) }
+  }, [local, game, playing, level, opening, commit, engine, visible, cue])
 
   return {
     game, id: local.id, dice, opening, level, nextLevel, legacy: local.legacy,
+    visible, onTurnShown: cue.finish,
     opponentId: local.opponentId, avatarId: local.avatarId,
     drawOffer: !!local.drawOffer && !opening && game.turn === 0 && !game.result,
     drawCooldown: drawCooldown(local),

@@ -5,6 +5,9 @@
   position:absolute; inset:0; z-index:11; overflow:hidden;
   padding:inherit;
 }
+/* Leave the top row clear during the PC move and its trace. Audio and
+   the original caption lifetime continue without restarting the line. */
+.turn-flight[data-tracing=true] ~ .float-note.master-talk.line { visibility:hidden }
 .first-turn {
   --entry:-55cqw;
   position:absolute; left:50%; top:50%; transform:translate(-50%,-50%);

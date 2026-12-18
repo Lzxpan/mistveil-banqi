@@ -16,7 +16,7 @@ const faces = [6,6,1,1]
 let roll = 0
 const dist = resolve(process.env.STATUS_DIST || 'dist')
 const mime = {'.html':'text/html;charset=utf-8','.js':'text/javascript','.css':'text/css','.svg':'image/svg+xml',
-  '.webp':'image/webp','.woff':'font/woff','.mp3':'audio/mpeg','.png':'image/png'}
+  '.webmanifest':'application/manifest+json','.webp':'image/webp','.woff':'font/woff','.mp3':'audio/mpeg','.png':'image/png'}
 const http = createServer((req,res)=>{
   const path = req.url.split('?')[0]
   const file = resolve(dist,path === '/' ? 'index.html' : path.slice(1))
@@ -263,7 +263,7 @@ async function timeoutRoom() {
     await p.locator('.end-reason').waitFor()
     assert.equal(await p.locator('.end-reason').innerText(),(p===a?'對手':'我方')+'連續 3 次行棋逾時')
     assert.deepEqual(frames.get(p).game.result,{winner:0,reason:'timeout'})
-    await click(p,'回看棋譜')
+    await click(p,'回顧棋局')
     assert.equal(await p.getByRole('alert').count(),0)
     await p.locator('.replay-board').waitFor()
     await click(p,'回到開局')
