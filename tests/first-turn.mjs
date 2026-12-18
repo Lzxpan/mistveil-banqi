@@ -61,7 +61,7 @@ async function checkNotice(page,label) {
     const offsets = []
     if (animation) {
       const now = animation.currentTime
-      for (const ms of [0,1999]) {
+      for (const ms of [0,999]) {
         animation.currentTime = ms
         offsets.push(el.getBoundingClientRect().left + box.width/2 - board.left - board.width/2)
       }
@@ -72,7 +72,7 @@ async function checkNotice(page,label) {
       x:box.left + box.width/2 - (board.left + board.width/2),
       overlap:note && note.bottom > box.top,
       reduced:matchMedia('(prefers-reduced-motion: reduce)').matches,
-      animation:getComputedStyle(el).animationName, offsets,
+      animation:getComputedStyle(el).animationName, duration:animation?.effect.getTiming().duration, offsets,
     }
   })
   assert.equal(info.label,label)
@@ -82,6 +82,7 @@ async function checkNotice(page,label) {
     assert.equal(info.animation,'none')
     assert.ok(Math.abs(info.x)<1,'減少動態時，換手提示應靜止於中央')
   } else {
+    assert.equal(info.duration, 1000, '飛字動畫應在一秒內完成')
     const dir = label==='我方回合' ? 1 : -1
     assert.ok(info.offsets[0]*dir > 0 && info.offsets.at(-1)*dir < 0,'飛字方向錯誤 ' + JSON.stringify(info))
   }
@@ -108,7 +109,7 @@ async function playThrough(page) {
 async function checkDuration(page) {
   await notice(page).waitFor({state:'detached'})
   const cue = await page.evaluate(() => window.notices.at(-1))
-  assert.ok(cue.duration >= 1900 && cue.duration < 2500, cue.label + ' 應顯示兩秒，實際 ' + cue.duration + ' ms')
+  assert.ok(cue.duration >= 950 && cue.duration < 1350, cue.label + ' 應顯示一秒，實際 ' + cue.duration + ' ms')
 }
 
 async function solo(human, noMove = false) {
@@ -146,9 +147,13 @@ async function solo(human, noMove = false) {
   const { before, reply, after } = await p.evaluate(() => ({
     before:window.notices.at(-2), reply:window.firstReply, after:window.notices.at(-1),
   }))
-  assert.ok(before.duration >= 1950, '電腦動棋前的浮窗應顯示完整兩秒，實際 ' + before.duration + ' ms')
+  assert.ok(before.duration >= 950 && before.duration < 1350, '電腦動棋前的浮窗應顯示完整一秒，實際 ' + before.duration + ' ms')
   assert.ok(reply.at > before.start + before.duration && !reply.covered, '電腦落子時不可有浮窗')
-  assert.ok(after.start - reply.at >= (human ? 1450 : 1700), '翻棋後須留足 1.5 秒辨識棋路')
+  const gap = after.start - reply.at
+  // Reduced motion skips travel. A normal opening flip takes 250 ms.
+  const expectedGap = human ? 500 : 750
+  assert.ok(gap >= expectedGap - 50 && gap < expectedGap + 350, '翻棋動畫後應等 0.5 秒換手，實際總間隔 ' + gap + ' ms')
+  console.log('電腦回合提示 %d ms，落子至我方提示 %d ms', Math.round(before.duration), Math.round(gap))
   await checkDuration(p)
   assert.ok(await p.locator('main .rival-target').count() >= 1,'電腦步驟應持續標示')
   if (human) {
@@ -213,7 +218,7 @@ async function computerTiming(slow, terminal = false) {
       document.dispatchEvent(new Event('visibilitychange'))
     })
     await cue.waitFor({state:'detached'})
-    await p.waitForTimeout(2050)
+    await p.waitForTimeout(1050)
     assert.equal(await plies(),0,'背景中的棋局不可偷偷落子')
     await p.evaluate(() => {
       delete document.hidden
@@ -239,7 +244,7 @@ async function computerTiming(slow, terminal = false) {
     assert.equal(times.self,undefined,'決勝手後不應提示輪到我方')
   } else if (slow) {
     const times = await p.evaluate(()=>window.timeline)
-    assert.ok(times.trace - times.reply < 1500,'慢速運算完成後不額外等兩秒 ' + JSON.stringify(times))
+    assert.ok(times.trace - times.reply < 950,'慢速運算完成後不額外等一秒 ' + JSON.stringify(times))
     // Playwright's automatic stability check waits for two animation frames,
     // which can miss the whole input window on a static WebKit board.
     for (const at of [31,30]) {
@@ -253,7 +258,7 @@ async function computerTiming(slow, terminal = false) {
   } else {
     await cue.filter({hasText:'我方回合'}).waitFor()
     const times = await p.evaluate(()=>window.timeline)
-    assert.ok(times.self - times.trace >= 1450,'我方浮窗出現前應展示完整棋路 ' + JSON.stringify(times))
+    assert.ok(times.self - times.trace >= 450 && times.self - times.trace < 850,'我方浮窗出現前應展示 0.5 秒棋路 ' + JSON.stringify(times))
     assert.equal(await arrow.count(),0)
   }
   await p.close()

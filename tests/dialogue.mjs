@@ -468,7 +468,7 @@ async function silentBrowser() {
   await page.locator('.master-talk .answer').first().click()
   assert.ok(sayings.challenge.includes(await quote.innerText()))
   // Let the conversational cooldown expire so an opening remark and the
-  // two-second first-turn notice really are on the board at the same time.
+  // one-second first-turn notice really are on the board at the same time.
   await page.clock.fastForward(21_000)
   // Test hit targets on a human turn. During CPU play they are disabled.
   await page.evaluate(()=>{

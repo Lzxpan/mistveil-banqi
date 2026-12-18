@@ -1,5 +1,5 @@
 import { useLayoutEffect, useRef, useState } from 'react'
-import { HEIGHT, WIDTH, type Game, type Seat, type Action, type MoveRecord } from '../game/rules.ts'
+import { HEIGHT, WIDTH, type Game, type Seat, type Action } from '../game/rules.ts'
 import { travelTime } from '../game/motion.ts'
 import { turnIndex } from '../protocol.ts'
 import './first-turn.css'
@@ -33,13 +33,14 @@ function MoveArrow({ from, to }: Move) {
   </svg>
 }
 
-const traceMs = 1500
-export const computerTraceTime = (last: MoveRecord, motion: boolean) => travelTime(last, motion) + traceMs
+const labelMs = 1000
+const handoffMs = 500
+const fullTraceMs = 1500 // Online arrows and the final computer move have no handoff delay.
 
 type Flight = {
   self: boolean
   move: Move | null
-  computerTrace: number
+  computerTravel: number | null
   terminal: boolean
   onShown?: () => void
   onTracing?: (active: boolean) => void
@@ -47,9 +48,9 @@ type Flight = {
 
 // Keep the online arrow and label simultaneous. In solo play the player can
 // reply while watching the trace, cancelling this entire keyed sequence.
-function TurnFlight({ self, move, computerTrace, terminal, onShown, onTracing }: Flight) {
-  const [phase, setPhase] = useState(computerTrace > traceMs ? 'moving' : computerTrace ? 'trace' : 'label')
-  const [onlineArrow, showOnlineArrow] = useState(!!move && !computerTrace)
+function TurnFlight({ self, move, computerTravel, terminal, onShown, onTracing }: Flight) {
+  const [phase, setPhase] = useState(computerTravel === null ? 'label' : computerTravel ? 'moving' : 'trace')
+  const [onlineArrow, showOnlineArrow] = useState(!!move && computerTravel === null)
   const tracing = phase === 'moving' || phase === 'trace'
   useLayoutEffect(() => {
     if (!tracing || !onTracing) return
@@ -58,7 +59,7 @@ function TurnFlight({ self, move, computerTrace, terminal, onShown, onTracing }:
   }, [tracing, onTracing])
   useLayoutEffect(() => {
     if (!onlineArrow) return
-    const timer = window.setTimeout(() => showOnlineArrow(false), traceMs)
+    const timer = window.setTimeout(() => showOnlineArrow(false), fullTraceMs)
     return () => window.clearTimeout(timer)
   }, [onlineArrow])
   useLayoutEffect(() => {
@@ -75,22 +76,23 @@ function TurnFlight({ self, move, computerTrace, terminal, onShown, onTracing }:
       const fallback = window.setTimeout(release, 80)
       return cancel
     }
-    // Measure the 1.5 s from when the trace is mounted, so a late frame
+    // Measure the pause from when the trace is mounted, so a late frame
     // during the preceding animation cannot eat into the reading time.
     const timer = phase === 'moving'
-      ? window.setTimeout(() => setPhase('trace'), computerTrace - traceMs)
+      ? window.setTimeout(() => setPhase('trace'), computerTravel ?? 0)
       : phase === 'trace'
-        ? window.setTimeout(() => setPhase(terminal ? 'done' : 'label'), traceMs)
-        : window.setTimeout(() => setPhase('done'), 2000)
+        ? window.setTimeout(() => setPhase(terminal ? 'done' : 'label'), terminal ? fullTraceMs : handoffMs)
+        : window.setTimeout(() => setPhase('done'), labelMs)
     return () => window.clearTimeout(timer)
-  }, [phase, computerTrace, terminal, onShown])
-  if (phase === 'done') return null
+  }, [phase, computerTravel, terminal, onShown])
+  if (phase === 'done' && !onlineArrow) return null
   // Shift the plaque down a row so it doesn't cover the centre of a crossing.
   const middle = WIDTH * HEIGHT / 2
-  const crossing = !computerTrace && move && (move.from < middle) !== (move.to < middle)
+  const crossing = computerTravel === null && move && (move.from < middle) !== (move.to < middle)
   return <div className="turn-flight" data-tracing={tracing}>
     {move && (onlineArrow || phase === 'trace') && <MoveArrow {...move}/>}
-    {phase === 'label' && <div className="first-turn" role="status" data-self={self} data-crossing={crossing}>
+    {phase === 'label' && <div className="first-turn" role="status"
+      style={{ animationDuration: `${labelMs}ms` }} data-self={self} data-crossing={crossing}>
       {self ? '我方回合' : '對方回合'}
     </div>}
   </div>
@@ -119,6 +121,6 @@ export function useFirstTurn({ id, seat, game, preparing, active, portrait, onli
   if (game.result && (online || !reply || ['resign', 'agreement'].includes(game.result.reason))) return null
   return <TurnFlight key={id + '/' + ply} self={game.turn === seat}
     move={reply?.action.type === 'move' ? reply.action : null} terminal={!!game.result}
-    computerTrace={!online && reply ? computerTraceTime(reply, motion) : 0}
+    computerTravel={!online && reply ? travelTime(reply, motion) : null}
     onShown={computer ? onComputerShown : undefined} onTracing={onTracing}/>
 }

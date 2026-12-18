@@ -18,7 +18,7 @@
   border:1px solid #ffe4a3; border-radius:.23em;
   outline:1px solid #ffd99170; outline-offset:-.12em;
   box-shadow:0 .1em .37em #001c1aaa,inset 0 0 .48em #7edbc633;
-  animation:turn-flight 2s ease-out both;
+  animation:turn-flight ease-out both;
 }
 .first-turn[data-self=true] {
   --entry:55cqw;

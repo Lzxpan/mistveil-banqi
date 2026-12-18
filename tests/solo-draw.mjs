@@ -80,7 +80,7 @@ try {
       const p=await visit(fixture(variant,1,24))
       await dlg(p,'凌霜提和').waitFor()
       const trace = await p.evaluate(() => window.offerAt - window.replyAt)
-      assert.ok(trace >= 1450, '電腦提和前應保留 1.5 秒供玩家看棋路，實際 ' + trace + ' ms')
+      assert.ok(trace >= 450 && trace < 850, '電腦提和前應保留 0.5 秒供玩家看棋路，實際 ' + trace + ' ms')
       const before=await read(p)
       assert.equal(before.match.game.history.length,1)
       assert.ok(before.drawOffer)
