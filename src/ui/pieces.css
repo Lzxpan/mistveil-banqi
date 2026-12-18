@@ -35,5 +35,10 @@
   --piece-red: url('/art/snow-render-red.webp');
   --piece-black: url('/art/snow-render-black.webp');
 }
+[data-pieces="plain"] {
+  --piece-back: url('/art/plain-render-back.webp');
+  --piece-red: url('/art/plain-render-red.webp');
+  --piece-black: url('/art/plain-render-black.webp');
+}
 .lost-stone.red { background-image: var(--piece-red) }
 .lost-stone.black { background-image: var(--piece-black) }

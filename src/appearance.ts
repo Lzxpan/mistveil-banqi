@@ -24,16 +24,19 @@ export const people = {
   che:  ['阿澈', '龍宮少年', '聲音清亮，越是落後越想挑戰。'],
 } as const
 export type ThemeId = keyof typeof themes
+export type PieceId = ThemeId | 'plain'
+export const pieceStyles: PieceId[] = ['jade', 'plain', ...(Object.keys(themes) as ThemeId[]).filter(id => id !== 'jade')]
+export const pieceName = (id: PieceId) => id === 'plain' ? '傳統素色' : themes[id][3]
 export type Character = keyof typeof people
 export type Avatar = Character | 'player'
 export interface Appearance {
   background: ThemeId
   board: ThemeId
-  pieces: ThemeId
+  pieces: PieceId
   avatarId: Avatar
   opponentId: Character
 }
-export const PieceTheme = createContext<ThemeId>('jade')
+export const PieceTheme = createContext<PieceId>('jade')
 export const defaults: Appearance = { background:'jade', board:'jade', pieces:'jade', avatarId:'player', opponentId:'xuan' }
 const key = 'mist-appearance-v1'
 export function character(id?:string): Character {
@@ -52,7 +55,7 @@ export function readAppearance(): Appearance {
     const stored = localStorage.getItem(key)
     if (!stored) return defaults
     const value = JSON.parse(stored)
-    return { background:theme(value.background), board:theme(value.board), pieces:theme(value.pieces),
+    return { background:theme(value.background), board:theme(value.board), pieces:value.pieces === 'plain' ? 'plain' : theme(value.pieces),
       avatarId:avatar(value.avatarId), opponentId:character(value.opponentId) }
   } catch { return defaults }
 }

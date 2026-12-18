@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { Check, RotateCcw, Volume2, Square, AudioLines } from 'lucide-react'
-import { avatarUrl, defaults, people, sampleText, sampleUrl, sceneUrl, themes,
-  type Appearance, type Avatar, type Character, type ThemeId } from '../appearance.ts'
+import { avatarUrl, defaults, people, sampleText, sampleUrl, sceneUrl, themes, pieceName, pieceStyles,
+  type Appearance, type Avatar, type Character, type PieceId, type ThemeId } from '../appearance.ts'
 import { createMatch } from '../game/rules.ts'
 import { sayings } from '../game/sayings.ts'
 import { playVoice, stopVoice, unlockAudio } from '../audio.ts'
@@ -76,10 +76,11 @@ export function Atelier({value, locked, online, volume, apply}: {
   const characterTab = tab >= 4
   const ids: Avatar[] = tab === 5 ? ['player',...cast] : cast
   const setId = styles.find(k => keys.every(key => draft[key] === k))
-  const title = characterTab ? '' : tab ? themes[draft[keys[tab - 1]]][tab] : setId ? themes[setId][0] : '自由混搭'
-  const pick = (id: ThemeId) => {
-    change(current => tab ? { ...current, [keys[tab-1]]:id }
-      : { ...current, background:id, board:id, pieces:id, opponentId:online ? current.opponentId : themes[id][4] })
+  const title = [setId ? themes[setId][0] : '自由混搭', themes[draft.background][1], themes[draft.board][2], pieceName(draft.pieces)][tab]
+  const pick = (id: PieceId) => {
+    if (id === 'plain') change({ ...draft, pieces:id })
+    else if (tab) change({ ...draft, [keys[tab-1]]:id })
+    else change({ ...draft, background:id, board:id, pieces:id, opponentId:online ? draft.opponentId : themes[id][4] })
     setHide(tab === 1)
     setError('')
   }
@@ -114,7 +115,7 @@ export function Atelier({value, locked, online, volume, apply}: {
           {!hideBoard && <div className="tableau" aria-hidden="true" inert><Board game={display} quality="low" motion={false}/></div>}
           {!hideBoard && <div className="sample-names">
             {!online && <span><img src={avatarUrl(draft.opponentId)} alt=""/>{people[draft.opponentId][0]}</span>}
-            <span>{themes[draft.board][2]} · {themes[draft.pieces][3]}</span>
+            <span>{themes[draft.board][2]} · {pieceName(draft.pieces)}</span>
             <span>我方<img src={avatarUrl(draft.avatarId)} alt=""/></span>
           </div>}
         </>}
@@ -124,13 +125,13 @@ export function Atelier({value, locked, online, volume, apply}: {
           change({...draft, [tab === 4 ? 'opponentId':'avatarId']:id})}>
           <img alt="" src={avatarUrl(id)}/><span>{id === 'player' ? '弈者' : people[id][0]}</span>
           {selected === id && <Check/>}
-        </button>) : styles.map(id => {
+        </button>) : (tab === 3 ? pieceStyles : styles).map(id => {
           const yes = tab ? draft[keys[tab-1]] === id : setId === id
-          return <button key={id} aria-pressed={yes} onClick={() => pick(id)} data-pieces={id} data-board={id}>
-            {tab < 2 ? <img alt="" src={sceneUrl(id,true)}/> : tab === 2 ?
+          return <button key={id} aria-pressed={yes} onClick={() => pick(id)} data-pieces={id} data-board={id === 'plain' ? undefined : id}>
+            {tab < 2 && id !== 'plain' ? <img alt="" src={sceneUrl(id,true)}/> : tab === 2 ?
               <div className="board-swatch" aria-hidden="true"><div className="wood"><div className="grid">{Array.from({length:8},(_,i)=><i className="square" key={i}/>)}</div></div></div>
               : <div className="stone-swatch" aria-hidden="true"><i><span className="token back"/></i><i><span className="token face red">帥</span></i></div>}
-            <span>{themes[id][tab]}</span>{yes && <Check/>}
+            <span>{id === 'plain' ? pieceName(id) : themes[id][tab]}</span>{yes && <Check/>}
           </button>
         })}
       </div>

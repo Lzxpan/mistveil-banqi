@@ -43,7 +43,8 @@ try {
     const result = {}
     for (const id of requested.length ? requested : jade.finishIds) {
       jade.setFinish(mesh.material, id)
-      const size = id === 'jade' ? 384 : 256
+      const fine = id === 'jade' || id === 'plain'
+      const size = fine ? 384 : 256
       output.width = output.height = size
       for (const [side,face] of [['back',0],['red',1],['black',8]]) {
         mesh.setMatrixAt(0, new THREE.Matrix4().makeRotationFromEuler(new THREE.Euler(-.365, face ? 0 : Math.PI, 0)))
@@ -52,14 +53,14 @@ try {
         renderer.render(scene,camera)
         ctx.clearRect(0,0,size,size)
         ctx.drawImage(canvas,0,0,size,size)
-        result[id + '-render-' + side] = output.toDataURL('image/webp',id === 'jade' ? .97 : .92).split(',')[1]
+        result[id + '-render-' + side] = output.toDataURL('image/webp',fine ? .97 : .92).split(',')[1]
       }
     }
     return result
   }, process.argv.slice(2))
   for (const [side, data] of Object.entries(pieces)) {
     const raw = Buffer.from(data,'base64')
-    if (raw.length < 5000 || raw.toString('ascii',8,12) !== 'WEBP') throw Error('Invalid WebP: ' + side)
+    if (raw.length < 5000 || raw.toString('ascii',8,12) !== 'WEBP') throw Error('Invalid WebP: ' + side + ' (' + raw.length + ' bytes)')
     writeFileSync('public/art/' + side + '.webp', raw)
     console.log(side,raw.length)
   }

@@ -5,6 +5,7 @@ import { once } from 'node:events'
 import { existsSync } from 'node:fs'
 import { chromium } from 'playwright-core'
 import { action, click, enter, turnLandscape } from './navigation.mjs'
+import { pieceStyles } from '../src/appearance.ts'
 import { fixture } from './touch-fixture.mjs'
 
 const port = process.env.TEST_PORT || '3532'
@@ -106,7 +107,7 @@ async function finishTest(page) {
   const canvas = await page.locator('main .jade-layer').elementHandle()
   const baseline = await page.evaluate(()=>window.resources)
   const signatures = new Set()
-  for (const pieces of ['jade','neon','forest','sky','sea','sand','snow']) {
+  for (const pieces of pieceStyles) {
     await setFinish(page,pieces)
     const sample = await canvas.evaluate(c=>{
       if (!c.isConnected) throw Error('Replacing the theme remounted the WebGL canvas')
@@ -149,6 +150,29 @@ async function compareRedraw(page) {
 async function exchangeTest() {
   const p = await start(false,fixture())
   await visible(p,'high')
+  await setFinish(p,'plain')
+  // Sample inside the printed rings of the two rooks and the back of H4.
+  const colours = await p.locator('main .jade-layer').evaluate(c=>{
+    const gl = c.getContext('webgl2')
+    const cell = c.width/8, size = Math.floor(cell*.4)
+    const rgba = new Uint8Array(size*size*4)
+    return [[1,0],[1,1],[7,3]].map(([x,y])=>{
+      gl.readPixels((x+.3)*cell,(3-y+.3)*cell,size,size,gl.RGBA,gl.UNSIGNED_BYTE,rgba)
+      let white=0, red=0, black=0, green=0
+      for (let i=0; i<rgba.length; i+=4) {
+        const r=rgba[i], g=rgba[i+1], b=rgba[i+2]
+        if (rgba[i+3]<240) continue
+        if (Math.min(r,g,b)>220) white++
+        if (r>Math.max(g,b)+90) red++
+        if (Math.max(r,g,b)<60) black++
+        if (g>r+30 && g>b+15) green++
+      }
+      return {white,red,black,green,total:size*size}
+    })
+  })
+  const [b1,b2,h4] = colours
+  assert.ok(b1.white && b1.red && b2.white && b2.black && h4.green > .95*h4.total, JSON.stringify(colours))
+  await setFinish(p,'snow')
   await p.locator('main .spell.swap').tap()
   await p.locator('main .square[data-at="1"]').tap()
   await p.locator('main .square[data-at="1"][aria-pressed="true"]').waitFor()
@@ -229,7 +253,7 @@ try {
   await unsupported.locator('.rolling').first().waitFor()
   await unsupported.close()
   assert.deepEqual(errors,[])
-  console.log('✔ 七款棋子共用 3D 資源、翻面裁剪、選棋與移形像素、手機 32 格操作、旋轉、切換畫質、減少動態與 WebGL 中斷後保留造型')
+  console.log('✔ 八款棋子共用 3D 資源、翻面裁剪、選棋與移形像素、手機 32 格操作、旋轉、切換畫質、減少動態與 WebGL 中斷後保留造型')
 } finally {
   await browser?.close()
   if (server) server.kill()

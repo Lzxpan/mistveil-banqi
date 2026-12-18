@@ -225,5 +225,5 @@ main { display:flex; flex:1; flex-direction:column; align-items:center; justify-
   font:700 calc(var(--lost) * .5)/1 var(--brush); padding-bottom:calc(var(--lost) * .08); text-shadow:none;
   background:center/100% no-repeat; letter-spacing:0; color:#101e21;
 }
-.lost-stone.red { background-image:url('/art/jade-render-red.webp'); color:#a2130e }
-.lost-stone.black { background-image:url('/art/jade-render-black.webp') }
+.lost-stone.red { background-image:url('/art/jade-render-red.webp'); color:var(--plain-red,#a2130e) }
+.lost-stone.black { background-image:url('/art/jade-render-black.webp'); color:var(--plain-black,#101e21) }

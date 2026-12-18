@@ -5,7 +5,7 @@ import { spawn } from 'node:child_process'
 import { once } from 'node:events'
 import { existsSync } from 'node:fs'
 import { chromium, webkit } from 'playwright-core'
-import { themes } from '../src/appearance.ts'
+import { pieceStyles } from '../src/appearance.ts'
 import { glyph } from '../src/game/rules.ts'
 import { fixture } from './touch-fixture.mjs'
 
@@ -86,7 +86,7 @@ try {
     }
     if (n[0]===16 && n[1]===16) {
       await page.setViewportSize({width:844,height:390})
-      for (const id of Object.keys(themes)) {
+      for (const id of pieceStyles) {
         await page.evaluate(async id=>{
           document.querySelector('.app').dataset.pieces=id
           for (const side of ['red','black']) {

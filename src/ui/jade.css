@@ -21,13 +21,16 @@
 }
 .ranks span { outline:none; font-size:min(5.48vw,27px) }
 .token.face.red, .ranks.red span {
-  color:#900819;
+  color:var(--plain-red,#900819);
   background-image:var(--piece-red);
 }
 .token.face.black, .ranks.black span {
-  color:#0a222a;
+  color:var(--plain-black,#0a222a);
   background-image:var(--piece-black);
 }
+/* Each swatch and preview has its own finish, independent of the live board. */
+[data-pieces] { --plain-red:initial; --plain-black:initial }
+[data-pieces="plain"] { --plain-red:#c21914; --plain-black:#151515 }
 .grid .square { transition:none }
 .grid .square[data-press] {
   outline: max(2px, .42cqw) solid #fff8b1;

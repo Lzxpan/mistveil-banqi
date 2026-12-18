@@ -29,6 +29,8 @@ const finishes = {
   sea:    ['#031a52','#049dbc','#c6fff8','#ffde85','#e2ffff',.2],
   sand:   ['#4a1312','#ce570d','#ffdc9b','#ffeb77','#ff9637',.29],
   snow:   ['#16306d','#658ed6','#e0e7ff','#f9ffff','#90edff',.185],
+  // Unpatterned green body, white cap and two ink colours.
+  plain:  ['#006235','#079648','#ffffff','#c21914','#151515',.48],
 } as const
 export type Finish = keyof typeof finishes
 export const finishIds = Object.keys(finishes) as Finish[]
@@ -36,6 +38,7 @@ export const finishIds = Object.keys(finishes) as Finish[]
 export function setFinish(material: ShaderMaterial, finish: Finish) {
   const u = material.uniforms
   const [low, light, face, metal, enamel, roughness] = finishes[finish]
+  u.plain.value = finish === 'plain'
   u.badge.value = finish === 'jade' ? 0 : 15 + finishIds.indexOf(finish)
   u.low.value.set(low)
   u.light.value.set(light)
@@ -72,7 +75,7 @@ function inlays(ctx: CanvasRenderingContext2D) {
     ctx.fill()
   }
   for (const [index, name] of finishIds.entries()) {
-    if (!index) continue
+    if (!index || name === 'plain') continue
     const tile = 15 + index
     ctx.save()
     ctx.translate((tile % 4 + .5) * 256, (5.5 - Math.floor(tile / 4)) * 256)
@@ -194,7 +197,7 @@ export function jadeMaterial(atlas: CanvasTexture, high: boolean) {
   // cloudy inclusions shift with the refracted ray under a clear polished skin.
   return new ShaderMaterial({
     uniforms: {
-      atlas: { value: atlas }, badge: { value: 0 }, roughness: { value: .215 },
+      atlas: { value: atlas }, plain: { value: false }, badge: { value: 0 }, roughness: { value: .215 },
       low: { value: new Color() }, light: { value: new Color() }, face: { value: new Color() },
       metal: { value: new Color() }, enamel: { value: new Color() },
     },
@@ -212,6 +215,7 @@ export function jadeMaterial(atlas: CanvasTexture, high: boolean) {
       }`,
     fragmentShader: `
       uniform sampler2D atlas;
+      uniform bool plain;
       uniform float badge, roughness;
       uniform vec3 low, light, face, metal, enamel;
       varying vec3 p, n, data;
@@ -255,12 +259,30 @@ export function jadeMaterial(atlas: CanvasTexture, high: boolean) {
         float band = smoothstep(.05,.092,abs(p.z));
         vec3 N = normalize(n);
         vec3 L = normalize(vec3(-.56 + offset.x, .77 + offset.y, .65));
+        float aa = max(.004, .5 * fwidth(r));
+        float circle = 1. - smoothstep(.017-aa, .017+aa, abs(r - .795));
+        float sweep = 1.-smoothstep(.0,.18,abs(xy.x + xy.y*.37 + 1.5 - 3.*data.b));
+        vec3 selection = vec3(1.,.59,.12)*(data.g*.23 + sweep*.97)*smoothstep(.79,.94,r);
+
+        // Opaque moulded counters. The white cap stops at the shoulder,
+        // leaving the green base visible even with the board's shallow tilt.
+        if (plain) {
+          float lit = max(dot(N,L), 0.);
+          float cap = smoothstep(.069,.089,p.z);
+          vec3 green = mix(low,light,.25 + .75*lit);
+          vec3 plastic = mix(green,face*(.83 + .20*lit),cap);
+          plastic += vec3(.09)*highlight(N,L,roughness);
+          float printed = max(circle, smoothstep(.12,.84,tile(id,xy).r)) * cap;
+          vec3 ink = id <= 7. ? metal : enamel;
+          gl_FragColor = vec4(mix(plastic,ink,printed) + selection, 1.);
+          #include <colorspace_fragment>
+          return;
+        }
+
         bool custom = badge > 0.;
         vec3 stone = tile(front || custom ? 15. : 0., xy * .986);
         vec2 mask = tile(front ? id : badge, xy).rg;
         float glyph = smoothstep(.12,.84,mask.r);
-        float aa = max(.004, .5 * fwidth(r));
-        float circle = 1. - smoothstep(.017-aa, .017+aa, abs(r - .795));
         float cloud = smoothstep(.33,.78,custom ? max(mask.r,mask.g) : stone.r) * (1. - smoothstep(.70,.75,r));
         float mark = max(circle,front ? glyph : cloud) * band;
         vec2 relief = vec2(dFdx(mark), dFdy(mark));
@@ -340,8 +362,7 @@ export function jadeMaterial(atlas: CanvasTexture, high: boolean) {
         float line = 1.-smoothstep(.008-w,.008+w,abs(abs(p.z)-.034));
         color = mix(color,gold,line);
         // Selection and a successful claim send one travelling glint across the bevel.
-        float sweep = 1.-smoothstep(.0,.18,abs(xy.x + xy.y*.37 + 1.5 - 3.*data.b));
-        color += vec3(1.,.59,.12)*(data.g*.23 + sweep*.97)*smoothstep(.79,.94,r);
+        color += selection;
         float alpha = 1. - .11 * edge * (1.-mark) * (1.-line);
         gl_FragColor = vec4(color,alpha);
         #include <colorspace_fragment>

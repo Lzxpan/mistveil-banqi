@@ -41,6 +41,7 @@ try {
   })
   const btn = (s,name)=>s.getByRole('button',{name,exact:true})
   const panel = p.getByRole('dialog',{name:'造型與角色'})
+  const plain = btn(panel.locator('.catalogue'),'傳統素色')
   const pick = name=>btn(panel.locator('.catalogue'),name).click()
   const tab = name=>btn(panel.locator('nav'),name).click()
   const shot = async name=>{if (process.env.SHOTS) {
@@ -50,6 +51,7 @@ try {
   await p.goto(origin)
   await p.locator('.cover').waitFor()
   if(!await panel.isVisible())await btn(p,'造型與角色').click()
+  assert.equal(await plain.count(),0,'傳統素色僅為棋子樣式')
   for(const [id,[name]] of Object.entries(themes)){
     await pick(name)
     await p.locator('.showcase[data-board="'+id+'"][data-pieces="'+id+'"] .scene').evaluate(i=>i.decode())
@@ -95,8 +97,54 @@ try {
   await p.setViewportSize({width:844,height:390})
   await tab('我的頭像'); await pick('阿澈')
   await tab('背景'); await pick('電光雨港')
+  assert.equal(await plain.count(),0)
   await tab('棋盤'); await pick('螺鈿貝母')
-  await tab('棋子'); await pick('冰雪琺瑯')
+  assert.equal(await plain.count(),0)
+  await tab('棋子')
+  assert.equal(await plain.count(),1,'棋子清單應提供傳統素色')
+  await plain.click()
+  assert.equal(await plain.getAttribute('aria-pressed'),'true')
+  const preview = panel.locator('.showcase[data-board=sea][data-pieces=plain]')
+  assert.equal(await preview.locator('.scene-name strong').innerText(),'傳統素色')
+  // Check the actual low-power counter textures and the live text drawn over them.
+  for (const side of ['back','red','black']) {
+    const sample = await preview.locator('.tableau .token.'+side).first().evaluate(async (el,side)=>{
+      const style = getComputedStyle(el)
+      const url = style.backgroundImage.match(/^url\("(.+)"\)$/)?.[1]
+      if (!url) throw Error('缺少棋子貼圖 '+side)
+      const img = new Image()
+      img.src = url
+      await img.decode()
+      const ctx = document.createElement('canvas').getContext('2d')
+      ctx.drawImage(img,0,0,100,100)
+      const center = Array.from(ctx.getImageData(50,50,1,1).data)
+      const base = ctx.getImageData(50,90,1,10).data
+      const greenBase = base.some((g,i)=>i%4 === 1 && g > base[i-1]+30 && g > base[i+1]+15 && base[i+2] > 200)
+      const ink = style.color.match(/\d+/g).map(Number)
+      return {center,ink,greenBase,inline:url.startsWith('data:image/webp;'),path:new URL(url).pathname.split('/').pop()}
+    },side)
+    if (offline) assert.ok(sample.inline)
+    else assert.equal(sample.path,'plain-render-'+side+'.webp')
+    const [r,g,b,a] = sample.center
+    assert.ok(a > 245 && (side === 'back' ? g > r+30 && g > b+15 : Math.min(r,g,b)>220),side+' '+sample.center)
+    assert.ok(sample.greenBase,side+' 棋子下緣須露出綠色底座')
+    const [red,green,blue] = sample.ink
+    if (side === 'red') assert.ok(red > Math.max(green,blue)+90,'紅字')
+    if (side === 'black') assert.ok(Math.max(red,green,blue)<60,'黑字')
+  }
+  await shot('sample-plain')
+  await btn(panel,'套用造型').click()
+  await panel.waitFor({state:'hidden'})
+  await p.reload()
+  await p.locator('.app[data-pieces=plain][data-scene=neon][data-board=sea]').waitFor()
+  assert.deepEqual(await p.evaluate(()=>JSON.parse(localStorage.getItem('mist-appearance-v1'))),
+    {pieces:'plain',background:'neon',board:'sea',opponentId:'tao',avatarId:'che'})
+  if(!await panel.isVisible())await btn(p,'造型與角色').click()
+  await tab('棋子')
+  assert.equal(await plain.getAttribute('aria-pressed'),'true')
+  await pick('冰雪琺瑯')
+  assert.equal(await plain.getAttribute('aria-pressed'),'false')
+  console.log('✔ 傳統素色獨立混搭、綠底白面與紅黑字、重整還原及切回舊樣式')
   await btn(panel,'套用造型').click()
   await panel.waitFor({state:'hidden'})
   await p.locator('.app[data-pieces=snow][data-scene=neon][data-board=sea]').waitFor()
