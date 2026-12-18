@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { Check, ChevronRight, LockKeyhole, MessageCircle, Send, Swords } from 'lucide-react'
-import { opposite } from '../game/table.ts'
+import { opposite, readValue, saveValue } from '../game/table.ts'
 import type { Preference, RoomState } from '../protocol.ts'
 import { useQueueStats, type useRoom } from '../useRoom.ts'
 
@@ -70,7 +70,8 @@ export function SearchStatus({ room, clockOffset }: { room: RoomState, clockOffs
 export function Opening({ net, chat, exit }: { net: Connected, chat: ReactNode, exit: () => void }) {
   const { room, send, reconnecting } = net
   const opponent = room.players[opposite(room.seat)]!
-  const [choice, select] = useState<Preference>('first')
+  const [choice, select] = useState<Preference>(() =>
+    readValue<Preference>('rematch-order', 'first') === 'second' ? 'second' : 'first')
   const selected = room.preference ?? choice
   const locked = room.preference != null
   const offline = !opponent.online || reconnecting
@@ -85,7 +86,10 @@ export function Opening({ net, chat, exit }: { net: Connected, chat: ReactNode, 
     </div>
     <p role="status" className="minor">{reconnecting ? '正在重新連線…' : !opponent.online ? '等待對手重新連線…' :
       locked ? '已確認選序，等待對手確認' : room.opponentReady ? '對手已確認，輪到你選擇' : '請在 15 分鐘內確認，確認後無法修改。'}</p>
-    <button className="primary" disabled={locked || offline} onClick={() => send({type:'order', round:room.round, preference:choice})}>
+    <button className="primary" disabled={locked || offline} onClick={() => {
+      saveValue('rematch-order', choice)
+      send({type:'order', round:room.round, preference:choice})
+    }}>
       {locked && <LockKeyhole/>}{locked ? '已確認選序' : '確認選序'}
     </button>
     <div className="buttons">{chat}<button className="secondary" onClick={exit}>離開並回大廳</button></div>

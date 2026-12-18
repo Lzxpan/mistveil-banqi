@@ -71,8 +71,20 @@ export function saveValue(key: string, value: unknown) {
 }
 export function useSaved<T>(key: string, initial: T) {
   const [state, set] = useState<T>(() => readValue(key, initial))
-  useEffect(() => saveValue(key, state), [key, state])
-  return [state, set] as const
+  // Write only explicit edits. Loading a default or receiving another tab's
+  // edit must not write a stale copy of the entire settings object back.
+  const update = useCallback((value: T) => {
+    saveValue(key, value)
+    set(value)
+  }, [key])
+  useEffect(() => {
+    function refresh(event: StorageEvent) {
+      if (event.key === 'mist-' + key) set(readValue(key, initial))
+    }
+    window.addEventListener('storage', refresh)
+    return () => window.removeEventListener('storage', refresh)
+  }, [key, initial])
+  return [state, update] as const
 }
 
 export function openingSeat(game: Game): Seat {

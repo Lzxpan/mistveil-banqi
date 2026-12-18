@@ -509,6 +509,8 @@ async function friendRoom() {
   const code = await host.locator('dialog .code').innerText()
   assert.equal(rooms.get(host).variant,'classic')
   const guest = await openPage(phone,'/?room=' + code)
+  await choose(guest,'經典暗棋')
+  await choose(guest,'奪印之戰')
   await click(guest,'加入房間')
   const [first,second] = await startOnline(host,guest)
   // Both clients must render each public reveal before comparing their logs.
@@ -525,6 +527,8 @@ async function friendRoom() {
   await reloadBoard(guest)
   await guest.locator('.loss-tray .turn-limit').waitFor()
   assert.equal(rooms.get(guest).variant,'classic')
+  assert.equal(await guest.evaluate(()=>JSON.parse(localStorage.getItem('mist-online-variant'))),'seals',
+    '加入不同玩法的好友房與重連不能蓋掉自己的偏好')
   assert.deepEqual(rooms.get(guest).game,position)
   await classicBoard(guest.locator('main'))
   await snapshot(guest,'classic-friend',phone)

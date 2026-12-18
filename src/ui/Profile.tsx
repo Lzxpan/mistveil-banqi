@@ -7,8 +7,7 @@ import './profile.css'
 const readyKey = 'mist-profile-ready'
 const previousKeys = ['nickname','appearance-v1','preferences','game-v1','scores-v1','level']
 
-// Read before useSaved writes defaults. A returning player already has an identity
-// or preferences, even if this tab never entered a match.
+// Existing players may already have an identity or preferences from before onboarding.
 export function needsProfile() {
   try {
     if (localStorage.getItem(readyKey) === '1' ||

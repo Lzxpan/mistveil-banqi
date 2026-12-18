@@ -335,6 +335,17 @@ async function online() {
   await click(second,'確認選序')
   await labels(second)
   await playThrough(second)
+  await action(first,'提和')
+  await click(second,'同意和棋')
+  await both(p => click(p,'再玩一局'))
+  await both(p => button(p,'確認選序').waitFor())
+  await first.reload()
+  await button(first,'確認選序').waitFor()
+  assert.equal(await button(first,'我要後手').getAttribute('aria-pressed'),'true','重連後預選上次的後手')
+  assert.equal(await button(second,'我要先手').getAttribute('aria-pressed'),'true')
+  assert.ok(await button(first,'我要先手').isEnabled(),'記住選序不能代替確認')
+  await both(p => click(p,'確認選序'))
+  await labels(second)
 }
 
 try {

@@ -3,7 +3,7 @@ import { TurningPoints } from './Review.tsx'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { Check, ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight, Copy, Link2, LoaderCircle, Swords, Users, Volume2, X } from 'lucide-react'
 import { glyph, isLegacy, PATHS, RANKS, winScore, type Game, type Seat, type Side, type Skill, type Variant } from '../game/rules.ts'
-import { formatMove, openingSeat, opposite, position, replay, skillIds, spells, levels } from '../game/table.ts'
+import { formatMove, openingSeat, opposite, position, replay, skillIds, spells, levels, useSaved } from '../game/table.ts'
 import type { Stats } from '../game/storage.ts'
 import { PROTOCOL, RECONNECT_MS, TURN_MS, type DiceState } from '../protocol.ts'
 import { version } from '../../package.json'
@@ -328,10 +328,16 @@ export function Lobby({ net, invite, initial, resume, playSolo, name, setName }:
   net: Network, invite: string, initial: Variant, resume: boolean, playSolo?: (variant: Variant) => void,
   name: string, setName: (name: string) => void,
 }) {
-  const [variant, setVariant] = useState(initial)
+  const [preferred, setVariant] = useSaved<Variant | null>('online-variant', null)
+  const variant = preferred === 'classic' || preferred === 'seals' ? preferred : initial
   const [code, setCode] = useState(invite)
   const { copied, share } = useCopy()
   const { room, connecting, send, reconnecting } = net
+  // Playing as a guest follows the host without replacing our own default.
+  function start(type: 'match' | 'create') {
+    setVariant(variant)
+    send({ type, name, variant })
+  }
   const url = location.origin + location.pathname + '?room=' + room?.code
   if (location.protocol === 'file:') return <div className="center">
     <h3>目前使用單機版</h3>
@@ -368,9 +374,9 @@ export function Lobby({ net, invite, initial, resume, playSolo, name, setName }:
   return <div className="lobby">
     <VariantPicker value={variant} change={setVariant}/>
     <label>你的暱稱<input value={name} maxLength={12} placeholder="棋友（選填）" autoComplete="nickname" onChange={e => setName(e.target.value)}/></label>
-    <button className="primary" onClick={() => send({ type: 'match', name, variant })}><Swords/>快速配對</button>
+    <button className="primary" onClick={() => start('match')}><Swords/>快速配對</button>
     <div className="divide">或邀請好友</div>
-    <button className="secondary" onClick={() => send({ type: 'create', name, variant })}><Users/>建立好友房</button>
+    <button className="secondary" onClick={() => start('create')}><Users/>建立好友房</button>
     <form onSubmit={e => { e.preventDefault(); send({ type: 'join', name, code }) }}>
       <input aria-label="房號" placeholder="輸入 6 碼房號" maxLength={6} autoComplete="off" value={code} onChange={e => setCode(e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, ''))}/>
       <button className={code.length === 6 ? 'primary' : 'secondary'} disabled={code.length !== 6} type="submit">加入房間</button>
