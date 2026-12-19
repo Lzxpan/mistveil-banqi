@@ -125,12 +125,12 @@ async function rollOnline(player, opponent, attempt) {
 
 async function checkOnlineSettings(page) {
   const menu = await more(page)
-  assert.doesNotMatch(await menu.innerText(),/電腦對戰|難度|初階|中階|高階/)
+  assert.doesNotMatch(await menu.innerText(),/電腦對戰|難度|初階|中階|高階|宗師/)
   await click(menu,'對局設定')
   await dialog(page,'對局設定')
   const settings = modal(page)
   assert.deepEqual(await settings.locator('.stats').evaluateAll(rows=>rows.map(row=>row.dataset.category)),['online'])
-  assert.doesNotMatch(await settings.innerText(),/初階|中階|高階/)
+  assert.doesNotMatch(await settings.innerText(),/初階|中階|高階|宗師/)
   await click(settings,'關閉')
   await action(page,'玩法說明')
   await click(page,'對局方式')

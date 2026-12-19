@@ -119,8 +119,8 @@ async function checkPicker(page,selected,locked = false) {
   const picker = page.locator('.difficulty-picker')
   await button(page,'電腦難度 ' + selected).waitFor()
   await picker.getByRole('button',{name:selected,exact:true,pressed:true,disabled:locked}).waitFor()
-  assert.equal(await picker.getByRole('button').count(),3)
-  for (const level of ['初階','中階','高階']) {
+  assert.equal(await picker.getByRole('button').count(),4)
+  for (const level of ['初階','中階','高階','宗師']) {
     const choice = button(picker,level)
     assert.ok(await choice.isVisible())
     assert.equal(await choice.getAttribute('aria-pressed'),String(level === selected))
@@ -222,7 +222,7 @@ async function formalGame(context) {
     }
   })
   await checkPicker(page,'中階')
-  for (const level of ['初階','中階','高階']) {
+  for (const level of ['初階','中階','宗師','高階']) {
     await click(page.locator('.difficulty-picker'),level)
     await checkPicker(page,level)
   }
@@ -289,7 +289,7 @@ async function formalGame(context) {
   assert.equal(await button(replay,'五印制').getAttribute('aria-pressed'),'true')
   await replay.locator('.stats[data-category=hard]').filter({hasText:'0 勝'}).waitFor()
   await click(replay,'舊版三印')
-  assert.equal(await replay.locator('.stats[data-category]').count(),5)
+  assert.equal(await replay.locator('.stats[data-category]').count(),6)
   await replay.locator('.stats[data-category=hard]').filter({hasText:/1 勝.*100%/}).waitFor()
   await snapshot(page,'stats-mobile',phone)
   await click(page,'關閉')

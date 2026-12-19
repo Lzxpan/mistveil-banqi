@@ -218,6 +218,7 @@ main { display:flex; flex:1; flex-direction:column; align-items:center; justify-
 .player .tier { color:#8df1d0; background:#063b35; border-color:#88e4b69e; font-weight:700; padding:.16em .35em }
 .tier.normal { background:#513114; border-color:#e5be7c; color:#ffdc85 }
 .tier.hard { background:#761f15; border-color:#ffb089; color:#ffe3cd }
+.tier.master { background:#472863; border-color:#d9b4ff; color:#f4e5ff }
 .tier i { font:normal .58em/1 sans-serif; letter-spacing:.02em }
 .lost-stone {
   display:grid; place-items:center; width:var(--lost); height:var(--lost); border-radius:50%;

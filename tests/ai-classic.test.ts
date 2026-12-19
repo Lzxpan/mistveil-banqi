@@ -4,7 +4,7 @@ import { isDeepStrictEqual } from 'node:util'
 import { chooseAction } from '../src/game/ai.ts'
 import { applyAction, createMatch, legalActions, positionKey, type Rank } from '../src/game/rules.ts'
 
-const levels = ['easy', 'normal', 'hard'] as const
+const levels = ['easy', 'normal', 'hard', 'master'] as const
 const seeded = (seed: number) => () => ((seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 2 ** 32)
 
 function endgame(red: Record<number, Rank>, black: Record<number, Rank>) {
@@ -33,7 +33,7 @@ test('經典首翻後各難度只翻一子，沒有印格時不計算無限大�
     return result
   })
   for (const level of levels) {
-    const action = chooseAction(game, level, () => .94)
+    const action = chooseAction(game, level, () => .94, {nodes:2500})
     assert.ok(action.type === 'flip' && action.second === undefined)
     assert.ok(legalActions(game).some(a => isDeepStrictEqual(a, action)))
     assert.deepEqual(game, before)
@@ -43,13 +43,13 @@ test('經典首翻後各難度只翻一子，沒有印格時不計算無限大�
 test('經典明棋殘局會追擊弱子，並避開吃子後立即敗局的陷阱', () => {
   const chase = endgame({ 8: 'guard' }, { 15: 'pawn' })
   const trap = endgame({ 0: 'guard' }, { 1: 'horse', 2: 'king' })
-  for (const level of ['normal', 'hard'] as const) {
-    assert.deepEqual(chooseAction(chase, level, () => .3), { type: 'move', from: 8, to: 9 })
-    assert.deepEqual(chooseAction(trap, level, () => .3), { type: 'move', from: 0, to: 8 })
+  for (const level of ['normal', 'hard', 'master'] as const) {
+    assert.deepEqual(chooseAction(chase, level, () => .3, {nodes:3200}), { type: 'move', from: 8, to: 9 })
+    assert.deepEqual(chooseAction(trap, level, () => .3, {nodes:3200}), { type: 'move', from: 0, to: 8 })
   }
 })
 
-test('經典三種難度都能以兵吃將結束對局，不能以踏風斜吃', () => {
+test('經典四種難度都能以兵吃將結束對局，不能以踏風斜吃', () => {
   const game = endgame({ 0: 'pawn', 8: 'pawn' }, { 9: 'king' })
   for (const level of levels) {
     const action = chooseAction(game, level, seeded(9))

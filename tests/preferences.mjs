@@ -39,7 +39,8 @@ async function checkSettings(page) {
 }
 async function checkBoard(page) {
   await button(page,'開始擲骰').waitFor()
-  await page.locator('main .difficulty-picker .hard[aria-pressed=true]:enabled').waitFor()
+  await page.locator('main .difficulty-picker .master[aria-pressed=true]:enabled').waitFor()
+  await button(page,'電腦難度 宗師').waitFor()
   assert.equal(await button(page.locator('main .variant-picker'),'經典暗棋').getAttribute('aria-pressed'),'true')
   assert.equal(await page.locator('.top .who strong').innerText(),'零號')
   assert.equal(await page.locator('.player.self .who strong').innerText(),'青竹')
@@ -66,7 +67,7 @@ try {
   await click(page,'套用造型')
   await click(page,'電腦對戰')
   await click(page.locator('main .variant-picker'),'經典暗棋')
-  await click(page.locator('.difficulty-picker'),'高階')
+  await click(page.locator('.difficulty-picker'),'宗師')
   await checkBoard(page)
   await page.reload()
   await checkBoard(page)
@@ -78,10 +79,15 @@ try {
     await playing.or(button(page,'重新擲骰')).waitFor()
     if (await playing.isVisible()) break
   }
+  await button(page,'電腦難度 宗師').waitFor()
   await action(page,'認輸')
   await click(page,'確認認輸')
   await click(page,'再玩一局')
   await checkBoard(page)
+  await action(page,'對局設定')
+  await settings(page).locator('.stats[data-category=master]').filter({hasText:'1 敗'}).waitFor()
+  await settings(page).locator('.stats[data-category=hard]').filter({hasText:'0 敗'}).waitFor()
+  await click(settings(page),'關閉')
   await checkSettings(page)
   console.log('✔ 重新整理、再玩一局保留棋手、造型、音訊、畫質、提示、玩法與難度')
   await action(page,'回到封面')

@@ -45,8 +45,8 @@ test('單機預熱後跨回合重用 Worker，只傳公開棋局，過期結果�
   assert.equal(workers.length, 1)
   const worker = workers[0]
   assert.equal(worker.requests.length, 0)
-  const release = engine.search(game, 'hard', reply)
-  assert.deepEqual(worker.requests[0], { id: 1, game, level: 'hard' })
+  const release = engine.search(game, 'master', reply)
+  assert.deepEqual(worker.requests[0], { id: 1, game, level: 'master' })
   worker.respond(0, 4)
   release()
   engine.search(game, 'normal', reply)

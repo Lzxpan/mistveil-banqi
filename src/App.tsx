@@ -4,10 +4,9 @@ import {
   RotateCcw, ScrollText, Settings as Gear, Swords, Users, Volume2, VolumeX,
 } from 'lucide-react'
 import { createMatch, isPiece, winScore, isLegacy, skillTargets, targets, type Action, type Game, type Seat, type Skill, type Variant } from './game/rules.ts'
-import { firstSealFlip, formatMove, levels, opposite, position, skillIds, spells, useComputer, useSaved } from './game/table.ts'
+import { firstSealFlip, formatMove, levelIds, levels, opposite, position, skillIds, spells, useComputer, useSaved } from './game/table.ts'
 import { winningSealThreats } from './game/threats.ts'
 import { ThreatList, VariantPicker, variants } from './ui/Variants.tsx'
-import type { Difficulty } from './game/ai.ts'
 import { playSound, setAudio, unlockAudio } from './audio.ts'
 import { turnIndex } from './protocol.ts'
 import { useRoom } from './useRoom.ts'
@@ -33,8 +32,14 @@ const titles: Record<Panel, string> = {
   profile: '棋手身分', propose: '提議和棋', atelier: '造型與角色', more: '更多', rules: '玩法說明', prefs: '對局設定', lobby: '線上對戰', difficulty: '電腦難度', switch: '切換玩法',
   history: '對局棋譜', previous: '對局棋譜', skillInfo: '對手棋術', restart: '重新開局', resign: '認輸', leave: '離開房間', end: '對局結束', draw: '對手提和',
 }
-const levelInfo = { easy: '熟悉翻棋與棋術', normal: '兼顧吃子與奪印', hard: '推演搶印與反制，最久約 5 秒' }
-const classicLevels = { easy: '熟悉棋子走吃', normal: '判斷交換與子力', hard: '推演交換與殘局，最久約 5 秒' }
+const levelInfo = {
+  easy: '熟悉翻棋與棋術', normal: '兼顧吃子與奪印', hard: '推演搶印與反制，最久約 5 秒',
+  master: '只用公開資訊推演奪印攻防，最久約 5 秒',
+}
+const classicLevels = {
+  easy: '熟悉棋子走吃', normal: '判斷交換與子力', hard: '推演交換與殘局，最久約 5 秒',
+  master: '只用公開資訊推演殘局，最久約 5 秒',
+}
 // Never show a suspended local game to the player during the online roll.
 const coveredBoards = {
   seals: createMatch(0, () => 0).game,
@@ -170,7 +175,7 @@ export default function App() {
   const avatarId = identityLocked && !paired ? avatar(cpu.avatarId) : appearance.avatarId
   const opponentName = people[opponentId][0]
   const master = useMaster(id, game, opening, talking && (!panel || panel === 'end'), prefs, opponentId)
-  const thinking = !paired && !opening && !result && level === 'hard' && game.turn === 1
+  const thinking = !paired && !opening && !result && (level === 'hard' || level === 'master') && game.turn === 1
   const previous = useRef({ id, turnNumber, inRoom })
   const returningToSolo = !inRoom && previous.current.inRoom
   const threat = !classic && !opening && !result && scores[rival] === winScore(game) - 1
@@ -427,7 +432,7 @@ export default function App() {
         <div className="who">
           <strong title={name} data-long={Array.from(name).length > 6}>{canTalk ? <button className="sage-name" onClick={talk}>{name}</button> : name}</strong>
           {!self && soloTable && <button className={'level tier ' + level} aria-label={'電腦難度 ' + levels[level]} onClick={() => setPanel('difficulty')}>
-            <i aria-hidden="true">{{easy: '◆', normal: '◆◆', hard: '◆◆◆'}[level]}</i>{levels[level]}<ChevronDown/>
+            <i aria-hidden="true">{'◆'.repeat(levelIds.indexOf(level) + 1)}</i>{levels[level]}<ChevronDown/>
           </button>}
           {!self && soloTable && locked && level !== nextLevel && <small className="queued">下局{levels[nextLevel]}</small>}
           {side ? <span className={'camp ' + side}>{side === 'red' ? '紅方' : '黑方'}</span>
@@ -618,7 +623,7 @@ export default function App() {
         <VariantPicker value={variant} change={switchVariant} disabled={!localReady}/>
         <p className="center">{cpu.practice ? '練習局可隨時調整，立即生效，不計戰績。' :
           locked ? '本局為' + levels[level] + '，調整難度將於下局生效。' : '第一次擲骰後鎖定本局難度，同點重擲也不變。'}</p>
-        {(Object.keys(levels) as Difficulty[]).map(l =>
+        {levelIds.map(l =>
           <button className="option" key={l} aria-pressed={l === selectedLevel} disabled={!localReady} onClick={() => { cpu.setLevel(l); close() }}>
             <b>{levels[l]}</b><span>{(classic ? classicLevels : levelInfo)[l]}</span>{selectedLevel === l && <Check/>}
           </button>)}

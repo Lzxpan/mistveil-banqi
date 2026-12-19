@@ -128,3 +128,14 @@ test('Worker 一次回傳著法和提和意願，落子帶來新威脅或已判�
   assert.equal(shouldOfferDraw(risk), true)
   assert.equal(decide(risk), undefined)
 })
+
+test('經典宗師及高階不接受能算到必勝的單子殘局提和，仍接受真正的僵局', () => {
+  const game = stalled(0)
+  for (const level of ['hard','master'] as const) {
+    // A1 vs H4 is an even distance. The opponent of the mover can force a win.
+    assert.equal(acceptsDraw(game, level),false)
+    assert.equal(acceptsDraw({...game,quiet:59},level),true)
+    const next = applyAction({game,deck:[]},{type:'move',from:0,to:1}).game
+    assert.equal(shouldOfferDraw(next,level),false)
+  }
+})

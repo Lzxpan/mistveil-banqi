@@ -6,8 +6,10 @@ import {
 
 import { moveOutcomes, unseen } from './search.ts'
 import { chooseHard } from './hard.ts'
+import { chooseMaster } from './master.ts'
+import { solveDuel } from './duel.ts'
 
-export type Difficulty = 'easy' | 'normal' | 'hard'
+export type Difficulty = 'easy' | 'normal' | 'hard' | 'master'
 type Move = Extract<Action, { type: 'move' }>
 
 const VALUE: Record<Rank, number> = {
@@ -141,6 +143,11 @@ function evaluate({ game, deck }: Match, includeInitiative = true): number {
 export function chooseAction(game: Game, difficulty: Difficulty, rng = Math.random, limits?: { nodes: number }): Action {
   const random = <T>(items: T[]) => items[Math.floor(rng() * items.length)]!
   if (game.result) throw new Error('對局已結束')
+  if ((difficulty === 'hard' || difficulty === 'master') && game.variant === 'classic') {
+    const solved = solveDuel(game)
+    if (solved) return solved
+  }
+  if (difficulty === 'master') return chooseMaster(game,rng,limits?.nodes)
   if (difficulty === 'hard') return chooseHard(game, unseen(game), rng, limits?.nodes)
   if (game.sides[game.turn] === null) return random(legalActions(game, false))
 

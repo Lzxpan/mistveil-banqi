@@ -34,7 +34,8 @@ export const unavailable = '無法儲存正式進度，已切換為練習局。'
 const temporary = '目前只能在此頁遊玩，重新整理將失去練習進度。'
 const blankTotals = (): Totals => ({ win: 0, draw: 0, lose: 0 })
 export const blankStats = (): Stats => ({
-  easy: blankTotals(), normal: blankTotals(), hard: blankTotals(), legacy: blankTotals(), online: blankTotals(),
+  easy: blankTotals(), normal: blankTotals(), hard: blankTotals(), master: blankTotals(),
+  legacy: blankTotals(), online: blankTotals(),
 })
 
 function uniqueId() {
@@ -65,7 +66,7 @@ function previousOf(local: Local): Previous {
 }
 
 function validLevel(value: unknown): value is Difficulty {
-  return value === 'easy' || value === 'normal' || value === 'hard'
+  return value === 'easy' || value === 'normal' || value === 'hard' || value === 'master'
 }
 
 function validPiece(p: Piece) {
@@ -147,15 +148,23 @@ export function savePractice(local: Local | null): string {
 }
 
 type LegacyScores = { ai?: Totals, online?: Totals, ids?: string[] }
-type Stored = Omit<Progress, 'dualStats' | 'classicStats'> & { dualStats?: Stats, classicStats?: Stats }
+type StoredStats = Omit<Stats, 'master'> & { master?: Totals }
+type Stored = Pick<Progress, 'current' | 'previous' | 'serial'> & {
+  stats: StoredStats, dualStats?: StoredStats, classicStats?: StoredStats
+}
+
+function upgradeStats(stats: StoredStats): Stats {
+  return { ...stats, master: stats.master ?? blankTotals() }
+}
 
 /** Move pre-five-seal totals once; the all-time results ledger stays intact. */
 export function upgradeProgress(data: Stored): Progress {
-  if (data.dualStats && data.classicStats) return data as Progress
+  if (data.stats.master && data.dualStats?.master && data.classicStats?.master) return data as Progress
   return {
     ...data, current: upgradeLobby(data.current), serial: data.serial + 1,
-    stats: data.dualStats ? data.stats : blankStats(), dualStats: data.dualStats ?? data.stats,
-    classicStats: data.classicStats ?? blankStats(),
+    stats: data.dualStats ? upgradeStats(data.stats) : blankStats(),
+    dualStats: upgradeStats(data.dualStats ?? data.stats),
+    classicStats: data.classicStats ? upgradeStats(data.classicStats) : blankStats(),
   }
 }
 

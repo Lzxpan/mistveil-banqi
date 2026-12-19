@@ -11,7 +11,8 @@ import {
 } from './storage.ts'
 export type { Previous, Stats, Totals } from './storage.ts'
 
-export const levels: Record<Difficulty, string> = { easy: '初階', normal: '中階', hard: '高階' }
+export const levels: Record<Difficulty, string> = { easy: '初階', normal: '中階', hard: '高階', master: '宗師' }
+export const levelIds = Object.keys(levels) as Difficulty[]
 export const spells: Record<Skill, { title: string, sub: string, info: string }> = {
   double: { title: '雙照', sub: '翻開兩子', info: '選兩枚不同的暗子，一次翻開。兩枚棋子的陣營都不受限制。' },
   swap: { title: '移形', sub: '明暗換位', info: '選己方明子，再選任意暗子交換位置。暗子維持蓋住，明子可藉此奪印。' },
@@ -155,7 +156,7 @@ export function advanceLocal(local: Local, match: Match, offerDraw = false): Loc
   const ply = game.history.length
   const next = { ...local, match, drawOffer: false }
   if (offerDraw && !local.opening && local.match.game.turn === 1 && game.turn === 0 && !game.result &&
-      ply === local.match.game.history.length + 1 && !drawCooldown(next) && acceptsDraw(game)) {
+      ply === local.match.game.history.length + 1 && !drawCooldown(next) && acceptsDraw(game, local.level)) {
     next.drawOffer = true
     next.lastDrawPly = ply
   }
@@ -169,7 +170,7 @@ export function decideDraw(local: Local, choice: DrawChoice): Local {
   const { game } = match
   if (opening || game.result || game.turn !== 0) return local
   if (choice === 'offer' ? drawOffer || drawCooldown(local) : !drawOffer) return local
-  const accepted = choice === 'accept' || (choice === 'offer' && acceptsDraw(game))
+  const accepted = choice === 'accept' || (choice === 'offer' && acceptsDraw(game, local.level))
   const next = { ...local, drawOffer: false, lastDrawPly: game.history.length }
   if (accepted) next.match = { ...match, game: { ...game, result: { reason: 'agreement', winner: null } } }
   return next

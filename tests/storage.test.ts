@@ -54,6 +54,33 @@ test('舊檔只升級未擲骰的大廳，三印和經典戰績保留，五印�
   assert.equal(next.dualStats.easy.win, 0)
 })
 
+test('三個舊戰績分區各自新增宗師欄，不重置舊局、難度、戰績或棋譜', () => {
+  const current = freshGame('hard')
+  const previous = { game: current.match.game, id: 'old', level: current.level, dice: null }
+  const { master, ...stats } = blankStats()
+  stats.hard.win = 5
+  const old = { current, previous, stats, dualStats: structuredClone(stats), classicStats: structuredClone(stats), serial: 7 }
+  const next = upgradeProgress(old)
+  assert.equal(next.serial, 8)
+  assert.equal(next.current, current)
+  assert.equal(next.previous, previous)
+  for (const key of ['stats', 'dualStats', 'classicStats'] as const) {
+    assert.deepEqual(next[key], { ...stats, master })
+  }
+  next.classicStats.master.win++
+  assert.equal(next.stats.master.win, 0)
+  assert.equal(next.dualStats.master.win, 0)
+  assert.equal(upgradeProgress(next), next)
+  assert.equal(next.classicStats.master.win, 1)
+})
+
+test('宗師練習局可保留本局和下局難度', t => {
+  mockStorage(t, 'sessionStorage')
+  const local = freshGame('master')
+  assert.equal(savePractice(local), '')
+  assert.deepEqual(getPractice(), local)
+})
+
 test('首擲同點、進行中舊局及經典對戰不更換牌局或版本', () => {
   const tied = oldLobby()
   tied.dice = { attempt: 1, rolls: [{ faces: [1, 6], at: 0 }, { faces: [3, 4], at: 0 }] }

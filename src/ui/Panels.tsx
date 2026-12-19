@@ -3,7 +3,7 @@ import { TurningPoints } from './Review.tsx'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { Check, ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight, Copy, Link2, LoaderCircle, Swords, Users, Volume2, X } from 'lucide-react'
 import { glyph, isLegacy, PATHS, RANKS, winScore, type Game, type Seat, type Side, type Skill, type Variant } from '../game/rules.ts'
-import { formatMove, openingSeat, opposite, position, replay, skillIds, spells, levels, useSaved } from '../game/table.ts'
+import { formatMove, openingSeat, opposite, position, replay, skillIds, spells, levelIds, levels, useSaved } from '../game/table.ts'
 import type { Stats } from '../game/storage.ts'
 import { PROTOCOL, RECONNECT_MS, TURN_MS, type DiceState } from '../protocol.ts'
 import { version } from '../../package.json'
@@ -257,7 +257,7 @@ export function Settings({ editProfile, prefs, update, stats, dualStats, classic
         <button aria-pressed={!oldRules} onClick={() => setOldRules(false)}>五印制</button>
         <button aria-pressed={oldRules} onClick={() => setOldRules(true)}>舊版三印</button>
       </div>}
-      {(['easy', 'normal', 'hard', 'legacy', 'online'] as const).map(k => {
+      {([...levelIds, 'legacy', 'online'] as const).map(k => {
         if ((online && k !== 'online') || (k === 'legacy' && (group === 'classic' || !oldRules))) return null
         const { win, lose, draw } = record[k]
         const total = win + lose + draw

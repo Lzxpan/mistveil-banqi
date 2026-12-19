@@ -329,16 +329,16 @@ async function chooseLevel(page,mobile) {
   const options = picker.getByRole('button')
   await picker.waitFor()
   await reachable(button(page.locator('main'),'造型與角色'))
-  assert.equal(await options.count(),3)
+  assert.equal(await options.count(),4)
   const selected = picker.locator('[aria-pressed=true]')
   await selected.filter({hasText:'中階'}).waitFor()
-  for (const name of ['高階','中階','初階']) {
+  for (const name of ['宗師','高階','中階','初階']) {
     const option = button(picker,name)
     await reachable(option)
     if (mobile) await option.tap()
     else await option.click()
     await selected.filter({hasText:name}).waitFor()
-    assert.equal(await picker.locator('[aria-pressed=false]').count(),2)
+    assert.equal(await picker.locator('[aria-pressed=false]').count(),3)
   }
   await waitForSave(page,s=>s.current.level === 'easy' && s.current.opening && !s.current.dice.rolls[0])
 }

@@ -22,12 +22,12 @@ function position(red: Record<number, Rank>, black: Record<number, Rank>): Game 
   return game
 }
 
-test('三種難度只使用公開局面，落子合法，且不更動傳入的棋局', () => {
-  for (const difficulty of ['easy', 'normal', 'hard'] as const) {
+test('四種難度只使用公開局面，落子合法，且不更動傳入的棋局', () => {
+  for (const difficulty of ['easy', 'normal', 'hard', 'master'] as const) {
     let match = createMatch(1, rng)
     for (let i = 0; i < 8 && !match.game.result; i++) {
       const prior = structuredClone(match.game)
-      const move = chooseAction(match.game, difficulty, rng)
+      const move = chooseAction(match.game, difficulty, rng, difficulty === 'master' ? {nodes:3200} : undefined)
       assert.deepEqual(match.game, prior)
       assert.ok(legalActions(prior).some(a => isDeepStrictEqual(a, move)))
       match = applyAction(match, move, rng)

@@ -1,7 +1,7 @@
 import { memo, useLayoutEffect, useMemo, useRef, type CSSProperties, type ReactNode } from 'react'
 import { Check, ChevronDown } from 'lucide-react'
 import type { Difficulty } from '../game/ai.ts'
-import { formatMove, levels, position, sideName, spells } from '../game/table.ts'
+import { formatMove, levelIds, levels, position, sideName, spells } from '../game/table.ts'
 import { glyph, isLegacy, isPiece, winScore, type Game, type MoveRecord, type Piece, type Seat, type Side } from '../game/rules.ts'
 import type { Threat } from './Variants.tsx'
 import { Jewel } from './Board.tsx'
@@ -115,7 +115,7 @@ export function DifficultyPicker({ level, locked, disabled, change }: {
 }) {
   return <div className="difficulty-picker" role="group" aria-label="電腦難度">
     <strong>{locked ? '本局難度已鎖定' : '電腦難度'}</strong>
-    {(Object.keys(levels) as Difficulty[]).map((value, i) =>
+    {levelIds.map((value, i) =>
       <button key={value} className={value} aria-pressed={level === value} disabled={locked || disabled}
         onClick={() => change(value)}>
         <i aria-hidden="true">{'◆'.repeat(i + 1)}</i>{levels[value]}

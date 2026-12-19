@@ -122,7 +122,7 @@ test('超時、開局未定色或無合法著法時，不推測認輸', t => {
   assert.equal(shouldResign(game), false)
 })
 
-test('三種難度在 Worker 共用同一判定，認輸不夾帶著法，仍能贏則下棋', async t => {
+test('四種難度在 Worker 共用同一判定，認輸不夾帶著法，仍能贏則下棋', async t => {
   const replies: SearchResult[] = []
   const worker = {
     postMessage: (result: SearchResult) => replies.push(result),
@@ -135,7 +135,7 @@ test('三種難度在 Worker 共用同一判定，認輸不夾帶著法，仍能
     else Reflect.deleteProperty(globalThis, 'self')
   })
   await import('../src/game/worker.ts')
-  for (const level of ['easy', 'normal', 'hard'] as const) {
+  for (const level of ['easy', 'normal', 'hard', 'master'] as const) {
     const game = endgame()
     worker.onmessage({ data: { id: 1, game, level } })
     assert.deepEqual(replies.pop(), { id: 1, resign: true })

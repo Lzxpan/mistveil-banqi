@@ -13,7 +13,7 @@ function decide({ id, game, level }: SearchRequest): SearchResult {
   const action = chooseAction(game, level)
   // An eligible position has no hidden squares, captures or live claims.
   // The chosen move is deterministic and may end the game or open a threat.
-  if (shouldOfferDraw(game) && acceptsDraw(applyAction({ game, deck: [] }, action).game)) {
+  if (shouldOfferDraw(game, level) && acceptsDraw(applyAction({ game, deck: [] }, action).game, level)) {
     return { id, action, offerDraw: true }
   }
   return { id, action }

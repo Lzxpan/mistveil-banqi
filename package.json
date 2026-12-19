@@ -1,7 +1,7 @@
 {
   "name": "mist-banqi",
   "private": true,
-  "version": "2.1.4",
+  "version": "2.2.0",
   "type": "module",
   "engines": {
     "node": ">=22.18"
@@ -15,6 +15,7 @@
     "test:ui": "node tests/browser.mjs",
     "test:progress": "node tests/progress.mjs",
     "test:install": "node tests/install.mjs",
+    "test:master": "node tests/master-browser.mjs",
     "test:preferences": "node tests/preferences.mjs",
     "test:profile": "node tests/profile.mjs",
     "test:variants": "node tests/variants.mjs",
@@ -27,6 +28,7 @@
     "test:touch": "node tests/touch.mjs",
     "test:performance": "node tests/performance.mjs",
     "test:audio": "node tests/audio.mjs",
+    "benchmark:master": "node scripts/master-match.mjs",
     "benchmark:strength": "node scripts/strength.mjs",
     "benchmark": "node scripts/benchmark.mjs",
     "standalone": "npm run build && node scripts/standalone.mjs",

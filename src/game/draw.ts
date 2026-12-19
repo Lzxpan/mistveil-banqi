@@ -1,3 +1,5 @@
+import type { Difficulty } from './ai.ts'
+import { duelValue } from './duel.ts'
 import { WIDTH, isPiece, legalActions, positionKey, winScore, type Game, type Rank } from './rules.ts'
 
 // Position-only estimate, shared by the UI and the Worker. Keep the playing
@@ -58,10 +60,18 @@ function stalled(game: Game, minimum: number): boolean {
   return true
 }
 
-export function acceptsDraw(game: Game): boolean {
-  return game.turn === 0 && stalled(game, 12)
+// Equal material does not imply a draw. With two pieces and no fog,
+// the side that can force a capture may be the side NOT on move.
+function wonByComputer(game: Game, level?: Difficulty) {
+  if (level !== 'master' && level !== 'hard') return false
+  const d = duelValue(game)
+  return d !== undefined && (game.turn === 1 ? d > 0 : d < 0)
 }
 
-export function shouldOfferDraw(game: Game): boolean {
-  return game.turn === 1 && stalled(game, 24)
+export function acceptsDraw(game: Game, level?: Difficulty): boolean {
+  return game.turn === 0 && stalled(game, 12) && !wonByComputer(game, level)
+}
+
+export function shouldOfferDraw(game: Game, level?: Difficulty): boolean {
+  return game.turn === 1 && stalled(game, 24) && !wonByComputer(game, level)
 }
