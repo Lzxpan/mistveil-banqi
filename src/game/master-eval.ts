@@ -28,7 +28,7 @@ export const distance = (a: number, b: number) => Math.abs((a % WIDTH) - (b % WI
 
 // A cannon can become a defender or lose its screen as the attacker moves.
 // Rebuild occupancy before looking for a legal recapture.
-function trade(board: Cell[], from: number, to: number, attacker: Piece, victim: Piece) {
+function trade(board: Cell[], from: number, to: number, attacker: Piece, victim: Piece, diagonal: boolean) {
   const after = board.slice()
   after[from] = null
   after[to] = attacker
@@ -36,7 +36,10 @@ function trade(board: Cell[], from: number, to: number, attacker: Piece, victim:
   for (let i = 0; i < after.length; i++) {
     const p = after[i]
     if (!isPiece(p) || p.side !== victim.side) continue
-    if (p.rank === 'cannon' ? targets(after, i).includes(to) : distance(i, to) === 1 && canCapture(p, attacker)) {
+    const adjacent =
+      distance(i, to) === 1 ||
+      (diagonal && Math.abs((i % WIDTH) - (to % WIDTH)) === 1 && Math.abs((i >> 3) - (to >> 3)) === 1)
+    if (p.rank === 'cannon' ? targets(after, i).includes(to) : adjacent && canCapture(p, attacker)) {
       defended = true
       break
     }
@@ -167,7 +170,10 @@ export function assess({ game: g, deck }: Match, ply: number, initiative = true)
         if (!isPiece(victim)) continue
         if (ours && count[enemy] === 1) return WIN - ply - 1
         if (value[victim.rank] > attack[seat]!)
-          attack[seat] = Math.max(attack[seat]!, trade(board, from, to, p, victim))
+          attack[seat] = Math.max(
+            attack[seat]!,
+            trade(board, from, to, p, victim, !classic && !g.used[enemy].includes('diagonal')),
+          )
       }
   }
 
@@ -175,7 +181,10 @@ export function assess({ game: g, deck }: Match, ply: number, initiative = true)
     if (initiative && claim[us] && g.scores[us] === winScore(g) - 1) return WIN - ply - 1
     position += reserve(g, us, deck.length) - reserve(g, them, deck.length)
     // Reach and retained skills matter even if neither side can score yet.
-    position += Math.max(-3, Math.min(3, race[them]! - race[us]!)) * 61
+    // A lost tempo in the final sprint can cost the game. Don't treat a
+    // covered or occupied seal as a clear path to victory.
+    const sprint = g.scores.includes(winScore(g) - 1) && g.seals.some((at) => board[at] === null)
+    position += Math.max(-3, Math.min(3, race[them]! - race[us]!)) * (sprint ? 205 : 61)
     if (initiative)
       position += claim[us]
         ? 560 + g.scores[us] * 80

@@ -1,6 +1,6 @@
 # Mistveil Banqi｜霧隱暗棋
 
-**2.2.0 萬象棋境**　[宗師對高階實測](docs/ai-benchmark/v22/report.md) ／　[經典結算與等大損子](docs/play-2.1.1/classic-result.png) ／ [奪印結算](docs/play-2.1.1/seals-result.png) ／ [棋桌與計時驗證](docs/play-2.1.0/README.md) ／　[手機觸控與動畫實測](docs/mobile-performance-2.0.2/README.md) ／ [第五印對照實驗及驗證方式](docs/seal-study/README.md)
+**2.3.0 萬象棋境**　[宗師設局與反制實測](docs/ai-benchmark/v23/report.md) ／　[宗師對高階實測](docs/ai-benchmark/v22/report.md) ／　[經典結算與等大損子](docs/play-2.1.1/classic-result.png) ／ [奪印結算](docs/play-2.1.1/seals-result.png) ／ [棋桌與計時驗證](docs/play-2.1.0/README.md) ／　[手機觸控與動畫實測](docs/mobile-performance-2.0.2/README.md) ／ [第五印對照實驗及驗證方式](docs/seal-study/README.md)
 
 七套棋境、八款棋子、十一位電腦棋手。挑戰經典暗棋，或在奪印之戰搶下隨機出現的靈印，先集齊五印就獲勝。兩種玩法都能向電腦提和，也能邀請朋友連線對戰。
 
@@ -89,6 +89,7 @@
 
 **宗師**是第四級難度。電腦只收到公開棋局，從已翻開與被吃的棋子推算剩餘棋種的機率。裁判保管實際牌堆、換印結果與骰子。宗師與玩家使用相同的合法著法、棋術次數及勝負條件。
 
+- **設局與反制**　宗師會推演送子以後的連續反吃、炮架變化，以及對方拒吃時的應手。幾條路線評估接近時，才會偏好能引誘對方失誤的走法。若對方已有取第五印的威脅，宗師會繼續找能化解的防守，即使這手沒有吃子。
 - **奪印之戰**　宗師會檢查當前奪印著法可能換出的每個新印格。對手已有立即取勝的走法時，若有能確保擋下的應手，優先保住這一手。雙照依不放回的抽取機率評估。
 - **經典暗棋**　宗師會評估移動炮架後的反吃、連續交換與封鎖逃生格。當雙方各剩一枚明子、沒有暗子時，高階與宗師會精算追擊與逃生，並考慮三次重複和 60 手和棋。若可強制取勝，電腦會拒絕提和。
 - **思考時間**　電腦在背景執行緒推演。宗師首翻、能直接取勝或有唯一應手時可提早作答。其餘局面依開局、中盤、決勝或全明殘局分配約 1.4、2.75 或 4.6 秒，高階最長預算為 4.3 秒。實際時間隨裝置而異，走棋仍會等回合提示結束。
@@ -113,7 +114,7 @@
 
 ## 開發與驗證
 
-2.2.0 沿用 2.1.0 的 WebSocket 協議 v6，舊分頁須重新整理才能開房、加入或配對。從「對局設定」可複製遊戲版本、玩法、規則版與協議版本。
+2.3.0 沿用 2.1.0 的 WebSocket 協議 v6，舊分頁須重新整理才能開房、加入或配對。從「對局設定」可複製遊戲版本、玩法、規則版與協議版本。
 
 - `npm run standalone:preview` 建置可直接開啟「造型與角色」的單機試玩檔。
 - `npm run test:atelier` 驗證造型與試聽，另可執行 `node tests/atelier.mjs Mistveil-2.0-preview.html` 測試單檔內嵌資源。
@@ -148,6 +149,8 @@
 | `npm run test:jade` | 建置 dist 後，測試 3D 棋子、翻棋、觸控、畫質切換與 WebGL 中斷後的省電顯示 |
 | `npm run test:dialogue` | 建置 dist 後，逐檔解碼玄機子配音，測試對話、回應、紀錄重播、試聽、靜音及線上模式隔離 |
 | `npm run test:cast` | 建置 dist 後，驗證十位棋手的 480 句語音、表情切換、玩家接話及真人聊天 |
+| `npm run benchmark:master -- --verify docs/ai-benchmark/v23` | 重播 2.3.0 與 2.2.0 宗師對戰，核對換印及統計 |
+| `node scripts/measure-depth.mjs 16000` | 在同一批公開局面比較新舊宗師完成的搜尋深度，需有 2.2.0 的 Git 歷史 |
 | `npm run benchmark:master -- --verify docs/ai-benchmark/v22` | 逐手重播宗師與高階對戰，核對原始紀錄、換印及統計 |
 | `npm run benchmark:strength -- --verify` | 逐手驗證 1.5 高階 AI 的封存對局、結果與雜湊，使用 `--probe` 可另測共同局面 |
 | `npm run benchmark -- --verify` | 以封存的 1.2 奪印實驗紀錄驗證逐手合法性、雜湊、終局與統計，不含經典模式 |

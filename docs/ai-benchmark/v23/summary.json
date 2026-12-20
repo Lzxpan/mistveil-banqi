@@ -1,0 +1,65 @@
+{
+  "seats": [
+    "master@2.2.0",
+    "master"
+  ],
+  "config": {
+    "pairs": 40,
+    "nodes": 1600,
+    "series": "release-230",
+    "variant": "both",
+    "baseline": "2.2.0"
+  },
+  "baseline": "831df9446363e74590ebd2b7adf803d5b4c3d9b2",
+  "sha256": "4ad2e730be7a0f90db488a83aed996fe0cc13318308f08a8bb74e0380bc56e32",
+  "results": {
+    "seals": {
+      "games": 80,
+      "plies": 7548,
+      "masterWDL": [
+        42,
+        0,
+        38
+      ],
+      "firstWDL": [
+        21,
+        0,
+        19
+      ],
+      "secondWDL": [
+        21,
+        0,
+        19
+      ],
+      "score": 0.525,
+      "pairedBootstrap95": [
+        0.4125,
+        0.65
+      ]
+    },
+    "classic": {
+      "games": 80,
+      "plies": 15510,
+      "masterWDL": [
+        29,
+        20,
+        31
+      ],
+      "firstWDL": [
+        14,
+        9,
+        17
+      ],
+      "secondWDL": [
+        15,
+        11,
+        14
+      ],
+      "score": 0.4875,
+      "pairedBootstrap95": [
+        0.4,
+        0.575
+      ]
+    }
+  }
+}
