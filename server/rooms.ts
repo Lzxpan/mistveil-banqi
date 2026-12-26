@@ -1,4 +1,5 @@
 import * as points from './wallet.ts'
+import { record } from './history.ts'
 import { randomBytes, randomInt } from 'node:crypto'
 import { WebSocket, type WebSocketServer } from 'ws'
 import { diceLeader, endOfRoll } from '../src/game/dice.ts'
@@ -138,6 +139,14 @@ function sealDraw({ sealRng }: RoomOptions, event: number) {
   })
 }
 
+// 只取伺服器已接受的動作，對局代號與扣點使用同一個局次，不保存房號、暱稱或重連憑證。
+function trace(room: Room, seat: Seat, phase: string|null, detail: string) {
+  const player=room.players[seat]
+  if (!player || !room.match) return
+  const mode=(room.mode==='private'?'好友房':'快速配對')+' · '+(room.variant==='classic'?'經典暗棋':'奪印之戰')
+  record(player.identity,room.matchId+'/'+room.round,phase,mode,detail)
+}
+
 function startIfReady(room: Room, now: number, options: RoomOptions): boolean {
   const [a, b] = room.players
   if (room.match || a.socket?.readyState !== WebSocket.OPEN || b?.socket?.readyState !== WebSocket.OPEN) return false
@@ -161,6 +170,7 @@ function startIfReady(room: Room, now: number, options: RoomOptions): boolean {
     room.variant, 'single5', sealDraw(options, 0))
   room.deadline = now + TURN_MS
   room.expires = Infinity
+  for(const seat of SEATS) trace(room,seat,'start','第 '+room.round+' 局開局，'+(seat===first?'先手':'後手'))
   return true
 }
 
@@ -189,6 +199,8 @@ function chat(room: Room, seat: Seat, text: unknown, now: number) {
 function finish(room: Room, result: Result, now: number) {
   if (!room.match) return
   room.match.game.result = result
+  const reason={elimination:'全數吃完',blocked:'無棋可走',seals:'奪印',repetition:'重複局面',quiet:'久未吃子',resign:'認輸或離席',timeout:'逾時',disconnect:'斷線逾期',agreement:'雙方同意和棋'}
+  for(const seat of SEATS) trace(room,seat,'end',(result.winner===null?'和棋':result.winner===seat?'勝':'負')+'，'+reason[result.reason]+'，共 '+room.match.game.history.length+' 手')
   room.deadline = room.drawOffer = null
   room.expires = now + IDLE_MS
   for (const p of room.players) if (p) p.reconnectUntil = null
@@ -303,6 +315,7 @@ export function attachRooms(wss: WebSocketServer, clock = Date.now, rollDie = ()
       // A pass changes neither board history nor the repetition/quiet counters.
       game.skips ??= []
       game.skips.push({ ply: game.history.length, seat })
+      trace(room,seat,null,'逾時，跳過本回合')
       game.turn = other(seat)
       room.drawOffer = null
       if (!room.match.deck.length && !legalActions(game).length) {
@@ -326,6 +339,7 @@ export function attachRooms(wss: WebSocketServer, clock = Date.now, rollDie = ()
     player.socket = null
     player.left = leave
     if (!checkTime(room, now)) return
+    if(room.match && !room.match.game.result)trace(room,seat,null,leave?'主動離席':'連線中斷')
     if (leave) {
       if (!room.match) return dispose(room, '對手已離開，配對已取消。')
       if (room.players.every(p => !p || p.left)) return dispose(room)
@@ -388,6 +402,7 @@ export function attachRooms(wss: WebSocketServer, clock = Date.now, rollDie = ()
         }
         player.socket = socket
         player.reconnectUntil = null
+        if(room.match && !room.match.game.result) trace(room,seat,null,'重新連線')
         if (msg.avatarId !== undefined) chooseAvatar(room, player, msg.avatarId)
         // A new search might have started while this unpaired player was offline.
         const waiting = room.mode === 'match' && !room.players[1] ? queuedRoom(now, room.variant, room) : undefined
@@ -520,6 +535,11 @@ export function attachRooms(wss: WebSocketServer, clock = Date.now, rollDie = ()
           return error(socket, '這一步不符合規則。')
         }
         room.timeouts[seat] = 0
+        const moves=room.match.game.history
+        const action=moves.at(-1)!.action
+        const step=action.type==='flip'?'翻開第 '+(action.at+1)+' 格'+(action.second===undefined?'':'及第 '+(action.second+1)+' 格'):
+          '從第 '+(action.from+1)+' 格移到第 '+(action.to+1)+' 格'
+        trace(room,seat,'move/'+moves.length,'第 '+moves.length+' 手，'+step)
         if (room.drawOffer === other(seat)) room.drawOffer = null
         if (room.match.game.result) finish(room, room.match.game.result, now)
         else room.deadline = now + TURN_MS

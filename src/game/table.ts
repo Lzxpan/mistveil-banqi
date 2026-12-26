@@ -4,6 +4,7 @@ import { readAppearance } from '../appearance.ts'
 import type { Difficulty } from './ai.ts'
 import type { SearchRequest, SearchResult } from './worker.ts'
 import { inApp,solo,accountProblem } from '../account'
+import { reportSolo } from '../personal'
 import { diceLeader, endOfRoll, rollAgainstComputer } from './dice.ts'
 import { acceptsDraw } from './draw.ts'
 import {
@@ -415,6 +416,15 @@ export function useComputer(enabled: boolean) {
         update({ busy: false, conflict: true, ...savedDetails(data) })
       } else {
         update({ local: data.current, busy: false, warning: '', ...savedDetails(data) })
+        // 只回報成功寫入正式存檔的轉折。練習局、衝突分頁及已結算的舊局不重送。
+        const prior=expected.match.game,game=next.match.game
+        const info={id:expected.id,variant:prior.variant??'seals'}
+        if(expected.opening && !next.opening && !inApp) reportSolo({...info,phase:'start'})
+        if(!expected.opening && !prior.result){
+          if(next.id!==expected.id)reportSolo({...info,phase:'leave'})
+          else if(game.result)reportSolo({...info,phase:'end',moves:game.history.length,
+            outcome:game.result.winner===null?'和棋':game.result.winner===0?'勝':'負'})
+        }
         notifyTabs()
       }
     } catch {

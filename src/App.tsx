@@ -20,7 +20,7 @@ import { usePhoneScreen } from './ui/screen.ts'
 import { resultText, resultTitle } from './game/review.ts'
 import { ResultSummary } from './ui/Review.tsx'
 import { Board } from './ui/Board.tsx'
-import { WalletPanel } from './WalletPanel'
+import { HistoryButton, WalletPanel } from './WalletPanel'
 import rating15 from './tw-rating-15.jpg?inline'
 import { inApp,balance,accountProblem,rememberPrefs } from './account'
 import { DiceStage } from './ui/Dice.tsx'
@@ -593,8 +593,8 @@ export default function App() {
               enter()
             } : undefined}/>
       case 'rules': return <Rules legacy={isLegacy(game)} variant={variant} online={paired}/>
-      case 'prefs': return <Settings editProfile={() => setPanel('profile')} dualStats={cpu.dualStats} legacy={isLegacy(game)} opponentId={onCover ? appearance.opponentId : opponentId}
-        prefs={prefs} update={setPrefs} stats={cpu.stats} classicStats={cpu.classicStats} variant={variant} online={!!room || connecting}/>
+      case 'prefs': return <>{onCover && !inApp && <HistoryButton/>}<Settings editProfile={() => setPanel('profile')} dualStats={cpu.dualStats} legacy={isLegacy(game)} opponentId={onCover ? appearance.opponentId : opponentId}
+        prefs={prefs} update={setPrefs} stats={cpu.stats} classicStats={cpu.classicStats} variant={variant} online={!!room || connecting}/></>
       case 'skillInfo': return <div className="skill-help"><SpellIcon skill={explained}/><div>
         <b>{spells[explained].title} · {game.used[rival].includes(explained) ? '已用' : '未用'}</b>
         <p>{spells[explained].info}</p>每局限用一次。
