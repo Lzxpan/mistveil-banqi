@@ -85,9 +85,16 @@ async function inspectCover(page,resume) {
   const cover = page.locator('.cover')
   await cover.waitFor()
   assert.equal(await button(cover,'繼續對局').count(),resume ? 1 : 0)
-  for (const size of [landscapes[0],[844,390]]) {
+  for (const size of [[427,240],landscapes[0],[844,390]]) {
     await resize(page,size)
     await shot(page,(resume ? 'continue-' : 'cover-') + size[0])
+    const rating = page.locator('.tw-rating')
+    assert.match(await rating.innerText(), /避免沉迷。\s*不得利用本遊戲賭博或從事違法行為。/)
+    assert.ok(await rating.getByAltText('輔導十五歲級').evaluate(img =>
+      img.naturalWidth > 0 && img.width >= 45 && img.height >= 45))
+    const box = await rating.boundingBox()
+    assert.ok(box.x >= 0 && box.y >= 0 && box.x+box.width <= size[0] && box.y+box.height <= size[1])
+    assert.ok(box.y+box.height <= (await cover.locator('.cover-tools').boundingBox()).y)
     const title = await cover.locator('.cover-title').boundingBox()
     if (title.x < 0 || title.y < 0 || title.x + title.width > size[0] || title.y + title.height > size[1]) {
       errors.push(size.slice(0,2).join('×') + (resume ? ' 有存檔' : ' 首次') + '封面標題超出畫面 ' + JSON.stringify(title))
@@ -116,6 +123,7 @@ async function resumeFromCover(page,saved) {
   assert.deepEqual(await readSave(page),saved)
   await button(page,'繼續對局').tap()
   await myTurn(page)
+  assert.equal(await page.locator('.tw-rating').count(),0)
   assert.deepEqual(await pieces(),before)
   assert.equal(await page.evaluate(()=>!!document.fullscreenElement),false,'主動離開全螢幕後不可再自動進入')
   assert.deepEqual(await readSave(page),saved)

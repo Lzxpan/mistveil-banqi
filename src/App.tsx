@@ -21,6 +21,7 @@ import { resultText, resultTitle } from './game/review.ts'
 import { ResultSummary } from './ui/Review.tsx'
 import { Board } from './ui/Board.tsx'
 import { WalletPanel } from './WalletPanel'
+import rating15 from './tw-rating-15.jpg?inline'
 import { inApp,balance,accountProblem,rememberPrefs } from './account'
 import { DiceStage } from './ui/Dice.tsx'
 import { Chat, ChatButton, Opening } from './ui/Online.tsx'
@@ -685,11 +686,12 @@ export default function App() {
     : preview ? <FloatNote key={preview.id} text={preview.text}/>
     : prompt ? <FloatNote key={prompt} text={prompt}/> : master.line
   if (!cpu.ready && !paired) return <main role="status">讀取棋局中…</main>
+  const lobby = onCover && !panel && !connecting && !room
   return <PieceTheme.Provider value={appearance.pieces}><div data-pieces={appearance.pieces} data-board={appearance.board}
     data-scene={appearance.background} style={appearance.background === 'jade' ? undefined :
       { '--artwork': 'url("' + sceneUrl(appearance.background) + '")' } as CSSProperties}
     data-phone={screen.phone} data-portrait={screen.portrait} className={'app' + (!prefs.motion ? ' still' : '') + (onCover ? ' at-home' : '')}>
-    <WalletPanel lobby={onCover && !panel && !connecting && !room}/>
+    <WalletPanel lobby={lobby}/>
     {onCover ? <Cover atelier={() => setPanel('atelier')} music={prefs.music} ready={localReady} resume={canContinue} enter={enter} start={startSolo}
       online={() => setPanel('lobby')} rules={() => setPanel('rules')} settings={() => setPanel('prefs')} toggleMusic={toggleMusic}/> : <>
     <div className="landscape" aria-hidden="true">{prefs.motion && sparks.map((style, i) => <i key={i} style={style}/>)}</div>
@@ -749,6 +751,13 @@ export default function App() {
       {cpu.warning && <div className="save-warning" role="alert">{cpu.warning}</div>}
     </main>
     </>}
+    {!inApp && lobby && !conflict && <aside className="tw-rating" aria-label="遊戲分級與警語">
+      <img src={rating15} alt="輔導十五歲級"/>
+      <div>
+        <strong>棋奕、菸酒、<span>牌類及益智娛樂</span>（擲骰）</strong>
+        <p>請留意遊戲時間，避免沉迷。<wbr/>不得利用本遊戲賭博或從事違法行為。</p>
+      </div>
+    </aside>}
     {conflict ? <Modal key="conflict" title="其他分頁已更新棋局" notice={cpu.warning}>
       <p>本頁已暫停。你可以載入最新的正式對局，或在這個分頁繼續練習。練習局不計戰績，也不會覆蓋正式進度或上一局棋譜。</p>
       <div className="buttons">
