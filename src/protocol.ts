@@ -35,14 +35,15 @@ export interface ChatMessage {
 }
 
 export type ClientMessage =
+  | { type:'moderate'; action:'block'|'unblock'|'report'; id?:number; kind?:'name'|'player'; round:number }
   | { type: 'presence'; browserId: string; version: number }
-  | { type: 'create' | 'match'; name?: string; version?: number; variant?: Variant; avatarId?: AvatarId; browserId?: string }
-  | { type: 'join'; code: string; name?: string; version?: number; avatarId?: AvatarId; browserId?: string }
+  | { type: 'create' | 'match'; rules?:boolean; name?: string; version?: number; variant?: Variant; avatarId?: AvatarId; browserId?: string }
+  | { type: 'join'; code: string; rules?:boolean; name?: string; version?: number; avatarId?: AvatarId; browserId?: string }
   | { type: 'resume'; code: string; token: string; version?: number; avatarId?: AvatarId; browserId?: string }
   | { type: 'avatar'; avatarId: AvatarId }
   | { type: 'roll'; round: number; attempt: number }
   | { type: 'order'; round: number; preference: Preference }
-  | { type: 'chat'; round: number; text: string }
+  | { type: 'chat'; round: number; text: string; rules?:boolean }
   | { type: 'play'; round: number; ply: number; action: Action }
   | { type: 'draw' | 'accept' | 'decline' | 'resign' | 'rematch' | 'leave' }
 
@@ -80,6 +81,7 @@ export interface RoomState {
   opponentReady: boolean
   /** 首次加入或重連時回傳本局最近 100 則，後續以 chat 事件增量更新。 */
   chat?: ChatMessage[]
+  blocked?: boolean
   drawOffer: Seat | null
   /** 每局各自累計的連續逾時次數，該玩家成功行棋才歸零。 */
   timeouts: [number, number]

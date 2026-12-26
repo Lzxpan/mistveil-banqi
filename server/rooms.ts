@@ -1,3 +1,4 @@
+import * as points from './wallet.ts'
 import { randomBytes, randomInt } from 'node:crypto'
 import { WebSocket, type WebSocketServer } from 'ws'
 import { diceLeader, endOfRoll } from '../src/game/dice.ts'
@@ -11,7 +12,7 @@ const IDLE_MS = 15 * 60_000
 const SEATS = [0, 1] as const
 const other = (seat: Seat): Seat => seat === 0 ? 1 : 0
 
-interface Player {
+interface Player extends Identity {
   socket: WebSocket | null
   name: string
   avatarId: AvatarId
@@ -26,6 +27,7 @@ interface Player {
 }
 
 interface Room {
+  matchId: string
   code: string
   mode: RoomState['mode']
   queueStartedAt: number | null
@@ -41,12 +43,14 @@ interface Room {
   expires: number
 }
 
-function newPlayer(socket: WebSocket, name: unknown, avatarId: AvatarId = 'player'): Player {
+type Identity = {account?:string,identity:string,rules?:boolean}
+function newPlayer(socket: WebSocket, name: unknown, avatarId: AvatarId = 'player', identity:Identity): Player {
   const clean = typeof name === 'string'
     ? name.replace(/[\p{Cc}\p{Cf}]/gu, '').trim().replace(/\s+/gu, ' ')
     : ''
   return {
-    socket, name: Array.from(clean).slice(0, 12).join(''), avatarId, nextAvatarId: avatarId,
+    ...identity, socket, name: identity.rules === false || points.sensitive(clean) || points.muted(identity.identity)
+      ? '' : Array.from(clean).slice(0, 12).join(''), avatarId, nextAvatarId: avatarId,
     token: randomBytes(24).toString('base64url'), reconnectUntil: null,
     left: false, rematch: false, preference: null, recentChats: [], lastDraw: -Infinity,
   }
@@ -83,12 +87,15 @@ function broadcast(room: Room, now: number, historyFor?: Seat) {
   for (const seat of SEATS) {
     const player = room.players[seat]
     if (!player?.socket) continue
+    const rival = room.players[other(seat)]
+    const hidden = rival && points.blocked(player.identity,rival.identity)
     // Keep the draw pile and both sockets private. Only the recipient gets a resume token.
     send(player.socket, {
       type: 'state', code: room.code, seat, token: player.token, mode: room.mode, variant: room.variant,
       players: [publicPlayer(host, 0), guest ? publicPlayer(guest, 1) : null],
       preference: player.preference, opponentReady: room.players[other(seat)]?.preference != null,
-      ...(historyFor === seat ? { chat: room.chat } : {}),
+      ...(hidden ? {blocked:true} : {}),
+      ...(historyFor === seat ? { chat: hidden ? room.chat.filter(c=>c.seat===seat) : room.chat } : {}),
       game: room.match?.game ?? null, round: room.round, dice: room.dice, drawOffer: room.drawOffer,
       deadline: room.deadline, timeouts: room.timeouts, queueStartedAt: room.queueStartedAt, now,
     })
@@ -143,6 +150,13 @@ function startIfReady(room: Room, now: number, options: RoomOptions): boolean {
     if (!a.preference || !b.preference) return false
     first = a.preference === b.preference ? randomInt(2) as Seat : a.preference === 'first' ? 0 : 1
   }
+  try {
+    points.beginBanqi([a,b].flatMap(p=>p.account?[p.account]:[]),room.matchId+'/'+room.round)
+  } catch (e) {
+    for (const p of [a,b]) if (p.socket) send(p.socket,{type:'left',message:points.reason(e)})
+    room.expires=now
+    return false
+  }
   room.match = createMatch(first, options.deckRng ?? (() => randomInt(2 ** 32) / 2 ** 32),
     room.variant, 'single5', sealDraw(options, 0))
   room.deadline = now + TURN_MS
@@ -152,6 +166,7 @@ function startIfReady(room: Room, now: number, options: RoomOptions): boolean {
 
 function chat(room: Room, seat: Seat, text: unknown, now: number) {
   const player = room.players[seat]!
+  if(!player.rules || points.muted(player.identity)) return error(player.socket!,'請更新遊戲並同意聊天規範，或確認發言是否受限。')
   const content = typeof text === 'string' ? text.trim().replace(/\r\n?/g, '\n') : ''
   if (!/[^\s\p{C}\p{M}]/u.test(content) ||
       /[\p{Cc}\p{Cs}\u202a-\u202e\u2066-\u2069]/u.test(content.replace(/[\n\t]/g, ''))) {
@@ -162,11 +177,12 @@ function chat(room: Room, seat: Seat, text: unknown, now: number) {
   player.recentChats = player.recentChats.filter(at => now - at < 1000)
   if (player.recentChats.length >= 2) return error(player.socket!, '每秒最多傳送兩則訊息。')
   player.recentChats.push(now)
+  if(points.sensitive(content)) return error(player.socket!,'訊息含敏感字，請修改後再送出。')
   const message = { id: (room.chat.at(-1)?.id ?? 0) + 1, seat, text: content, at: now }
   room.chat.push(message)
   if (room.chat.length > 100) room.chat.shift()
   for (const p of room.players) {
-    if (p?.socket) send(p.socket, { type: 'chat', round: room.round, message })
+    if (p?.socket && !points.blocked(p.identity,player.identity)) send(p.socket, { type: 'chat', round: room.round, message })
   }
 }
 
@@ -181,6 +197,7 @@ function finish(room: Room, result: Result, now: number) {
 export function attachRooms(wss: WebSocketServer, clock = Date.now, rollDie = () => randomInt(1, 7),
   options: RoomOptions = {}) {
   const rooms = new Map<string, Room>()
+  const appSockets=new WeakSet<WebSocket>()
   const connections = new WeakMap<WebSocket, { room: Room; seat: Seat }>()
   const waitingForPong = new WeakSet<WebSocket>()
   // Presence is scoped to live transports. No identifier in a room, a replay
@@ -256,7 +273,7 @@ export function attachRooms(wss: WebSocketServer, clock = Date.now, rollDie = ()
         return false
       }
       if (room.dice && startIfReady(room, now, options)) broadcast(room, now)
-      return true
+      return now < room.expires
     }
     // A delayed tick can span more than one pass. Advance from the prior
     // deadline, never from the tick, and publish only the resulting state.
@@ -341,6 +358,14 @@ export function attachRooms(wss: WebSocketServer, clock = Date.now, rollDie = ()
     // Older clients assume a longer deadline or different seal rules.
     if (msg.version !== PROTOCOL) return error(socket, '遊戲版本已更新，請重新整理頁面再連線。')
     if (msg.avatarId !== undefined && !isAvatarId(msg.avatarId)) return error(socket, '請選擇有效的頭像。')
+    const meta=msg as {appSession?:string,visitor?:string,rules?:boolean}
+    let account:string|undefined
+    try {
+      if(appSockets.has(socket) || meta.appSession!==undefined) account=points.identify(meta.appSession)
+      if(account && msg.type!=='resume') points.requireValid(points.wallet(account).available>=100,'暗棋至少需要 100 點，請先補點。')
+    } catch(e) {return error(socket,points.reason(e))}
+    const visitor=typeof meta.visitor==='string' && /^[a-f0-9-]{36}$/.test(meta.visitor)?meta.visitor:points.uid()
+    const identity:Identity={account,identity:account??points.digest('web/'+visitor),rules:meta.rules===true}
     let variant: Variant = 'seals'
     if (msg.type === 'create' || msg.type === 'match') {
       if (msg.variant !== undefined && msg.variant !== 'classic' && msg.variant !== 'seals') {
@@ -356,6 +381,7 @@ export function attachRooms(wss: WebSocketServer, clock = Date.now, rollDie = ()
         const seat = SEATS.find(s => room!.players[s]?.token === msg.token)
         const player = seat != null ? room.players[seat] : null
         if (seat == null || !player || player.left) return error(socket, '無法恢復此座位，請重新加入房間。')
+        if (player.account!==account) return error(socket,'請使用原帳號回房。')
         if (player.socket) {
           unregister(player.socket)
           send(player.socket, { type: 'left', message: '此座位已在其他分頁接回。' })
@@ -372,7 +398,8 @@ export function attachRooms(wss: WebSocketServer, clock = Date.now, rollDie = ()
         connections.set(socket, { room, seat })
         if (room.players.every(p => p?.socket && p.rematch)) beginSelection(room, now)
         startIfReady(room, now, options)
-        return broadcast(room, now, seat)
+        if(now<room.expires) broadcast(room,now,seat)
+        return
       }
       if (room.mode !== 'private') return error(socket, '這不是好友房間。')
       if (room.players[1]) return error(socket, '房間已滿。')
@@ -380,16 +407,17 @@ export function attachRooms(wss: WebSocketServer, clock = Date.now, rollDie = ()
     } else if (msg.type === 'match') {
       room = queuedRoom(now, variant)
     }
-    if (room) return pair(room, newPlayer(socket, msg.name, msg.avatarId), now)
+    if (room && account && room.players[0].account===account) return error(socket,'同一帳號不能同時坐兩個位置。')
+    if (room) return pair(room, newPlayer(socket, msg.name, msg.avatarId,identity), now)
     if (rooms.size >= 2000) return error(socket, '目前房間已滿，請稍後再試。')
     let code: string
     do {
       code = Array.from({ length: 6 }, () => ROOM_ALPHABET[randomInt(ROOM_ALPHABET.length)]).join('')
     } while (rooms.has(code))
     room = {
-      code, mode: msg.type === 'match' ? 'match' : 'private', variant,
+      matchId: points.uid(), code, mode: msg.type === 'match' ? 'match' : 'private', variant,
       queueStartedAt: msg.type === 'match' ? now : null,
-      players: [newPlayer(socket, msg.name, msg.avatarId), null], match: null,
+      players: [newPlayer(socket, msg.name, msg.avatarId,identity), null], match: null,
       chat: [], round: 0, dice: null, deadline: null, drawOffer: null, timeouts: [0, 0],
       expires: msg.type === 'match' ? Infinity : now + IDLE_MS,
     }
@@ -425,10 +453,24 @@ export function attachRooms(wss: WebSocketServer, clock = Date.now, rollDie = ()
     }
     const opponent = room.players[other(seat)]
     if (!opponent) return error(socket, '正在等待對手加入。')
+    if(msg.type==='moderate'){
+      if(msg.round!==room.round) return error(socket,'本局已結束。')
+      const line=room.chat.find(c=>c.id===msg.id && c.seat!==seat)
+      if(msg.id!==undefined && !line) return error(socket,'查無此訊息。')
+      try{
+        points.moderate(player.identity,opponent.identity,msg.action,line?'chat':msg.kind==='name'?'name':'player',line?.text??opponent.name)
+        if(msg.action==='report') return error(socket,'已受理檢舉。')
+        broadcast(room,now,seat)
+      }catch(e){error(socket,points.reason(e))}
+      return
+    }
     if (msg.type === 'chat' || msg.type === 'order' || msg.type === 'roll') {
       if (msg.round !== room.round) return error(socket, '局次已變更，請重新確認。')
       if (opponent.left) return error(socket, '對手已離開房間。')
-      if (msg.type === 'chat') return chat(room, seat, msg.text, now)
+      if (msg.type === 'chat') {
+        if(msg.rules===true) player.rules=true
+        return chat(room,seat,msg.text,now)
+      }
       if (msg.type === 'roll') {
         if (!room.dice || room.match) return error(socket, '現在無法擲骰。')
         if (Object.keys(msg).length !== 3) return error(socket, '擲骰點數由伺服器決定。')
@@ -452,7 +494,8 @@ export function attachRooms(wss: WebSocketServer, clock = Date.now, rollDie = ()
       if (msg.preference !== 'first' && msg.preference !== 'second') return error(socket, '請選擇先手或後手。')
       player.preference = msg.preference
       startIfReady(room, now, options)
-      return broadcast(room, now)
+      if(now<room.expires) broadcast(room,now)
+      return
     }
     if (!room.match) return error(socket, room.dice ? '請等候擲骰結果。' : '請等候雙方確認先後手。')
     const { game } = room.match
@@ -503,7 +546,8 @@ export function attachRooms(wss: WebSocketServer, clock = Date.now, rollDie = ()
     broadcast(room, now)
   }
 
-  wss.on('connection', socket => {
+  wss.on('connection', (socket,request) => {
+    if(request?.headers.origin===points.appOrigin) appSockets.add(socket)
     let windowStart = clock()
     let count = 0
     socket.on('pong', () => waitingForPong.delete(socket))

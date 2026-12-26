@@ -10,7 +10,7 @@ type Resume = Extract<Entry, { type: 'resume' }>
 type Commands = { send: (message: ClientMessage) => void; leave: () => void }
 
 const SESSION_KEY = 'mist-banqi.room.v1'
-const remote = import.meta.env.VITE_GAME_ORIGIN
+import { base, consent, identity } from './account'
 const idle = { liveChat: null as ChatMessage | null, room: null as RoomState | null, connecting: false, reconnecting: false, clockOffset: 0 }
 
 function selectedAvatar(): AvatarId {
@@ -37,6 +37,7 @@ function saveSession(session: Resume | null) {
 }
 
 export function useRoom(notify: (text: string) => void) {
+  const remote = base || import.meta.env.VITE_GAME_ORIGIN
   const [view, setView] = useState(() =>
     readSession() ? { ...idle, connecting: true, reconnecting: true } : idle,
   )
@@ -149,7 +150,7 @@ export function useRoom(notify: (text: string) => void) {
         opened = true
         if (socket !== ws) return
         sentAvatar = selectedAvatar()
-        ws.send(JSON.stringify({ ...entry, avatarId: sentAvatar, version: PROTOCOL, browserId: getBrowserId() }))
+        ws.send(JSON.stringify({ ...entry, ...identity(), avatarId: sentAvatar, version: PROTOCOL, browserId: getBrowserId() }))
       }
       ws.onclose = ws.onerror = lost
       ws.onmessage = event => {
@@ -207,7 +208,10 @@ export function useRoom(notify: (text: string) => void) {
         if (message.type === 'leave') return reset(true)
         if (message.type === 'create' || message.type === 'match' ||
             message.type === 'join' || message.type === 'resume') {
-          if (!socket && !session) connect(message)
+          if (!socket && !session) {
+            if (message.type!=='resume' && message.name?.trim()) consent()
+            connect(message)
+          }
           return
         }
         // Never replay a pending move after resuming. The server returns the

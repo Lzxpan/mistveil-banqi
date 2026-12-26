@@ -59,7 +59,7 @@ async function setup(t: TestContext, faces = [6, 4, 1, 5], options?: Parameters<
 
   async function pair(variant?: RoomState['variant']) {
     const [a, b] = await Promise.all([connect(), connect()])
-    a.send({ type: 'create', name: '棋手甲', version: PROTOCOL, variant })
+    a.send({ type: 'create', rules:true, name: '棋手甲', version: PROTOCOL, variant })
     const waiting = await a.state()
     assert.equal(waiting.variant, variant ?? 'seals')
     assert.equal(waiting.game, null)
@@ -69,7 +69,7 @@ async function setup(t: TestContext, faces = [6, 4, 1, 5], options?: Parameters<
     assert.equal(waiting.deadline, null)
     assert.equal(waiting.code.length, 6)
     assert.ok(Array.from(waiting.code).every(c => ROOM_ALPHABET.includes(c)))
-    b.send({ type: 'join', name: '棋手乙', code: waiting.code.toLowerCase(), version: PROTOCOL })
+    b.send({ type: 'join', rules:true, name: '棋手乙', code: waiting.code.toLowerCase(), version: PROTOCOL })
     const [first, second] = await Promise.all([a.state(), b.state()])
     assert.equal(first.seat, 0)
     assert.equal(second.seat, 1)
@@ -1081,6 +1081,20 @@ test('比骰中離房或斷線超過寬限時結束配對並通知對手，不�
     b.send({ type: 'join', code: first.code, version: PROTOCOL })
     await b.expectError(/找不到/)
   }
+})
+
+test('舊版未同意規範不公開暱稱與訊息，仍可加入房間及擲骰',limit,async t=>{
+  const {connect}=await setup(t)
+  const a=await connect(), b=await connect()
+  a.send({type:'create',version:PROTOCOL,name:'未公開'})
+  const waiting=await a.state()
+  b.send({type:'join',code:waiting.code,version:PROTOCOL})
+  await a.state()
+  assert.equal((await b.state()).players[0].name,'棋友一')
+  a.send({type:'chat',round:1,text:'測試'})
+  await a.expectError(/聊天規範/)
+  a.send(roll)
+  assert.ok((await b.state()).dice?.rolls[0])
 })
 
 test('比骰聊天只在本房增量送達，Unicode 上限、空訊息與每秒兩則限制由伺服器執行', limit, async t => {

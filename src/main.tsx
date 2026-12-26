@@ -1,4 +1,5 @@
 import { createRoot } from 'react-dom/client'
+import { AccountGate } from './WalletPanel'
 import App from './App.tsx'
 import './table.css'
 import './interface.css'
@@ -9,7 +10,7 @@ import './ui/mobile.css'
 import './ui/mobile-dialogs.css'
 import './ui/master.css'
 
-createRoot(document.getElementById('root')!).render(<App />)
+createRoot(document.getElementById('root')!).render(<AccountGate><App /></AccountGate>)
 import './ui/realms.css'
 import './ui/atelier.css'
 import './ui/review.css'

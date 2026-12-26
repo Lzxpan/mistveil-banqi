@@ -20,6 +20,8 @@ import { usePhoneScreen } from './ui/screen.ts'
 import { resultText, resultTitle } from './game/review.ts'
 import { ResultSummary } from './ui/Review.tsx'
 import { Board } from './ui/Board.tsx'
+import { WalletPanel } from './WalletPanel'
+import { inApp,balance,accountProblem,rememberPrefs } from './account'
 import { DiceStage } from './ui/Dice.tsx'
 import { Chat, ChatButton, Opening } from './ui/Online.tsx'
 import { defaults, HistoryPanel, Lobby, Modal, Rules, Settings, SpellIcon } from './ui/Panels.tsx'
@@ -92,6 +94,7 @@ export default function App() {
   const [panel, setPanel] = useState<Panel | null>(firstVisit ? 'profile' : invitation || connecting ? 'lobby' :
     home && document.documentElement.dataset.preview === 'atelier' ? 'atelier' : null)
   const [appearance, setAppearance] = useState(readAppearance)
+  useEffect(()=>{if(inApp && !firstVisit)rememberPrefs()},[firstVisit,savedName,appearance,savedPrefs])
   useEffect(() => {
     const refresh = (e: StorageEvent) => { if (e.key === 'mist-appearance-v1') setAppearance(readAppearance()) }
     window.addEventListener('storage',refresh)
@@ -241,6 +244,7 @@ export default function App() {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.defaultPrevented || e.key !== 'Escape' || panel || chatVisible) return
+      if (inApp && !home) e.preventDefault()
       if (inspecting) inspect(null)
       else cancel()
     }
@@ -476,6 +480,7 @@ export default function App() {
     setNotice('')
   }
   function startSolo() {
+    if(inApp && !canContinue && balance<100){accountProblem(Error('開局需要 100 點，請先補點。'));return}
     if (canContinue) { setPanel('restart'); return }
     if (cpu.game.result) cpu.restart()
     enter()
@@ -684,6 +689,7 @@ export default function App() {
     data-scene={appearance.background} style={appearance.background === 'jade' ? undefined :
       { '--artwork': 'url("' + sceneUrl(appearance.background) + '")' } as CSSProperties}
     data-phone={screen.phone} data-portrait={screen.portrait} className={'app' + (!prefs.motion ? ' still' : '') + (onCover ? ' at-home' : '')}>
+    <WalletPanel lobby={onCover && !panel && !connecting && !room}/>
     {onCover ? <Cover atelier={() => setPanel('atelier')} music={prefs.music} ready={localReady} resume={canContinue} enter={enter} start={startSolo}
       online={() => setPanel('lobby')} rules={() => setPanel('rules')} settings={() => setPanel('prefs')} toggleMusic={toggleMusic}/> : <>
     <div className="landscape" aria-hidden="true">{prefs.motion && sparks.map((style, i) => <i key={i} style={style}/>)}</div>

@@ -7,3 +7,12 @@ scratch/
 *.log
 MistBanqi.html
 Mistveil-*-preview.html
+android/.gradle/
+android/.kotlin/
+android/.idea/
+android/**/build/
+android/local.properties
+android/game.properties
+android/*.jks
+android/*.p12
+runtime/

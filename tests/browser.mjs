@@ -37,6 +37,7 @@ async function newPage(width, height, path = '/') {
       if (msg.type === 'state') latest.set(page, msg)
     })
   })
+  page.on('dialog',d=>d.type()==='confirm' && d.message().includes('聊天規範')?d.accept():d.dismiss())
   page.on('pageerror',e => errors.push(e.message))
   page.on('console',m => { if (m.type()==='error') errors.push(m.text()) })
   await page.addInitScript(() => localStorage.setItem('mist-profile-ready','1'))

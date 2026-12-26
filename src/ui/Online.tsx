@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { Check, ChevronRight, LockKeyhole, MessageCircle, Send, Swords } from 'lucide-react'
+import { consent } from '../account'
 import { opposite, readValue, saveValue } from '../game/table.ts'
 import type { Preference, RoomState } from '../protocol.ts'
 import { useQueueStats, type useRoom } from '../useRoom.ts'
@@ -135,7 +136,8 @@ export function Chat({ net, timer }: { net: Connected, timer: ReactNode }) {
     sent.current = sent.current.filter(time => now - time < 1000)
     if (sent.current.length >= 2) { setWarning('每秒最多兩則，請稍後再送出。'); return }
     sent.current.push(now)
-    send({ type: 'chat', round: room.round, text })
+    if(!consent()){setWarning('同意聊天規範後才可發言。');return}
+    send({ type: 'chat', round: room.round, text, rules:true })
     setDraft('')
     setWarning('')
     input.current?.focus()
@@ -143,6 +145,11 @@ export function Chat({ net, timer }: { net: Connected, timer: ReactNode }) {
   return <div className="chat">
     <div className="chat-meta">
       <strong>{opponent.name}</strong>
+      <details className="player-tools"><summary>玩家管理</summary>
+        <div><button onClick={()=>send({type:'moderate',round:room.round,action:room.blocked?'unblock':'block'})}>{room.blocked?'解除封鎖':'封鎖訊息'}</button>
+        <button onClick={()=>send({type:'moderate',round:room.round,action:'report',kind:'name'})}>檢舉暱稱</button>
+        <button onClick={()=>send({type:'moderate',round:room.round,action:'report',kind:'player'})}>檢舉玩家</button></div>
+      </details>
       <span>{!room.game ? (room.dice ? '擲骰中' : '選序中') : room.game.result ? '本局結束' : room.game.turn === room.seat ? '你的回合' : '對手回合'} {timer}</span>
     </div>
     <ol ref={log} role="log" aria-label="本局聊天紀錄" aria-live="polite"
@@ -151,6 +158,7 @@ export function Chat({ net, timer }: { net: Connected, timer: ReactNode }) {
       {messages.map(m => <li className={m.seat === room.seat ? 'mine' : 'theirs'} key={m.id}>
         <small>{m.seat === room.seat ? '你' : opponent.name}　<time>{new Date(m.at).toLocaleTimeString('zh-TW',{hour:'2-digit',minute:'2-digit',hour12:false})}</time></small>
         <span dir="auto">{m.text}</span>
+        {m.seat!==room.seat && <button className="report-chat" aria-label="檢舉這則訊息" onClick={()=>send({type:'moderate',round:room.round,action:'report',id:m.id})}>檢舉</button>}
       </li>)}
     </ol>
     <form onSubmit={e => { e.preventDefault(); submit() }}>

@@ -324,6 +324,7 @@ export function HistoryPanel({ game, seat, dice, label, start }: {
   </>
 }
 
+import { inviteUrl } from '../account'
 export function Lobby({ net, invite, initial, resume, playSolo, name, setName }: {
   net: Network, invite: string, initial: Variant, resume: boolean, playSolo?: (variant: Variant) => void,
   name: string, setName: (name: string) => void,
@@ -338,7 +339,7 @@ export function Lobby({ net, invite, initial, resume, playSolo, name, setName }:
     setVariant(variant)
     send({ type, name, variant })
   }
-  const url = location.origin + location.pathname + '?room=' + room?.code
+  const url = inviteUrl() + '?room=' + room?.code
   if (location.protocol === 'file:') return <div className="center">
     <h3>目前使用單機版</h3>
     <p>雙人對戰需要同一台遊戲伺服器。若朋友已經開房，請直接開啟對方提供的邀請連結。</p>

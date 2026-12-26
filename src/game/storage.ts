@@ -28,6 +28,7 @@ export type Progress = {
   serial: number
 }
 
+import { account, native } from '../account.ts'
 const PRACTICE = 'mist-practice-v2'
 export const CHANNEL = 'mist-banqi-v2'
 export const unavailable = '無法儲存正式進度，已切換為練習局。'
@@ -125,7 +126,7 @@ function upgradeLobby(local: Local): Local {
 
 export function getPractice(): Local | null {
   try {
-    const local = JSON.parse(sessionStorage.getItem(PRACTICE) ?? 'null')
+    const local = JSON.parse(sessionStorage.getItem(PRACTICE+account) ?? 'null')
     if (!validLocal(local)) return null
     const current = upgradeLobby(local)
     if (current !== local) savePractice(current)
@@ -139,8 +140,8 @@ export function asPractice(local: Local): Local {
 
 export function savePractice(local: Local | null): string {
   try {
-    if (local) sessionStorage.setItem(PRACTICE, JSON.stringify(local))
-    else sessionStorage.removeItem(PRACTICE)
+    if (local) sessionStorage.setItem(PRACTICE+account, JSON.stringify(local))
+    else sessionStorage.removeItem(PRACTICE+account)
     return ''
   } catch {
     return local ? temporary : '無法清除練習存檔，重整後可能再次載入練習局。'
@@ -209,7 +210,7 @@ function migrate(results: IDBObjectStore): Stored {
 function openDatabase(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
     // Version 1 tabs must not write a five-seal game using three-seal rules.
-    const req = indexedDB.open(CHANNEL, 2)
+    const req = indexedDB.open(account ? CHANNEL+'-'+account : CHANNEL, 2)
     let blocked = false
     req.onupgradeneeded = () => {
       for (const name of ['saves', 'results']) {
@@ -234,20 +235,37 @@ export type Snapshot = { data: Progress, conflict: boolean, changed: boolean }
 // IndexedDB serializes these transactions across tabs. Compare both the game
 // and revision before touching the position, final replay or result ledger.
 // Resolve only after commit, including the final deduplication request.
+let owner=''
+let lastBoard: Progress | undefined
 export async function progress(command?: Command): Promise<Snapshot> {
+  if (account && account!==owner) {
+    const {state}=await native('board',{account})
+    const restored=state ? JSON.parse(state) as Progress : undefined
+    lastBoard=restored && validLocal(restored.current) ? restored : undefined
+    owner=account
+  }
   const db = await openDatabase()
   try {
     return await new Promise<Snapshot>((resolve, reject) => {
-      const tx = db.transaction(['saves', 'results'], 'readwrite')
+      const tx = db.transaction(['saves', 'results'], 'readwrite',account ? {durability:'strict'} : undefined)
       const saves = tx.objectStore('saves')
       const results = tx.objectStore('results')
       const read = saves.get('main')
       let snapshot: Snapshot
       tx.onabort = () => reject(tx.error ?? new Error('存檔交易取消'))
-      tx.oncomplete = () => resolve(snapshot)
+      tx.oncomplete = () => {
+        if(account && (!lastBoard || snapshot.data.serial > lastBoard.serial)){
+          lastBoard=snapshot.data
+          void native('board',{account,save:JSON.stringify(lastBoard)}).catch(()=>{})
+        }
+        resolve(snapshot)
+      }
       read.onsuccess = () => {
         try {
-          const stored: Stored = read.result ?? migrate(results)
+          // 2026-12-26 Steve Peng。WebView 回報 LevelDB 損毀後會重建空庫，從同帳號已完成的存檔恢復。
+          const recover=account && lastBoard && (!read.result || lastBoard.serial>read.result.serial) ? lastBoard : undefined
+          if(recover?.previous)results.put(true,recover.previous.id)
+          const stored: Stored = recover ?? read.result ?? migrate(results)
           if (!validLocal(stored.current)) throw new Error('無法讀取正式存檔')
           const data = upgradeProgress(stored)
           if (data !== read.result) saves.put(data, 'main')

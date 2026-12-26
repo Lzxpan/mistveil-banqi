@@ -3,6 +3,7 @@ import { applyAction, createMatch, glyph, isLegacy, legalActions, nextSeal, PATH
 import { readAppearance } from '../appearance.ts'
 import type { Difficulty } from './ai.ts'
 import type { SearchRequest, SearchResult } from './worker.ts'
+import { inApp,solo,accountProblem } from '../account'
 import { diceLeader, endOfRoll, rollAgainstComputer } from './dice.ts'
 import { acceptsDraw } from './draw.ts'
 import {
@@ -434,12 +435,20 @@ export function useComputer(enabled: boolean) {
     const first = diceLeader(dice)
     if (first == null) return
     const timer = window.setTimeout(() => {
-      if (active.current) void commit(local, current => {
+      const startGame = () => {
+        if (active.current && latest.current.local===local) void commit(local, current => {
         // Keep the initial seal and the ruleset across a tie or reload.
         const start = { ...current.match.game, turn: first }
         start.repetitions = { [positionKey(start)]: 1 }
         return { ...current, opening: false, match: { ...current.match, game: start } }
-      })
+        })
+      }
+      const charge=()=>{
+        if(!active.current || latest.current.local!==local)return
+        void solo(local.id).then(startGame).catch(e=>accountProblem(e,charge))
+      }
+      if(inApp)charge()
+      else startGame()
     }, Math.max(0, endOfRoll(dice) - Date.now()))
     return () => window.clearTimeout(timer)
   }, [local, playing, opening, dice, commit])

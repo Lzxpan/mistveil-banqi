@@ -16,6 +16,7 @@ const nickname = panel => panel.getByRole('textbox',{name:'你的暱稱'})
 async function open(width,height,path = '',prior = {}) {
   const page = await browser.newPage({viewport:{width,height},locale:'zh-TW',hasTouch:height < 600,isMobile:height < 600})
   page.setDefaultTimeout(15000)
+  page.on('dialog',d=>d.type()==='confirm' && d.message().includes('聊天規範')?d.accept():d.dismiss())
   page.on('pageerror',e => errors.push(e.message))
   await page.addInitScript(prior => Object.assign(localStorage,prior),prior)
   await page.goto(origin + '/' + path)

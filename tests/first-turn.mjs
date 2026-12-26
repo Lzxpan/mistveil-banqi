@@ -21,6 +21,7 @@ async function newPlayer(mobile, online = false) {
   const page = await browser.newPage({viewport, isMobile:mobile || useWebKit, hasTouch:mobile || useWebKit, locale:'zh-TW',
     reducedMotion:mobile ? 'reduce' : 'no-preference'})
   page.setDefaultTimeout(useWebKit ? 25000 : 10000)
+  page.on('dialog',d=>d.type()==='confirm' && d.message().includes('聊天規範')?d.accept():d.dismiss())
   page.on('pageerror',error => errors.push(error.message))
   await page.addInitScript(() => {
     localStorage.setItem('mist-profile-ready', '1')

@@ -3,6 +3,8 @@ import { createReadStream, statSync } from 'node:fs'
 import { extname, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { WebSocketServer } from 'ws'
+import { mobile } from './mobile.ts'
+import { appOrigin, sandbox } from './wallet.ts'
 import { attachRooms } from './rooms.ts'
 
 const port = Number(process.env.PORT || 3000)
@@ -32,7 +34,7 @@ server.on('upgrade', (req, socket, head) => {
   if (dev && req.headers['sec-websocket-protocol'] === 'vite-hmr') return
   const origin = req.headers.origin
   const host = req.headers.host
-  const allowed = !origin || origin === publicOrigin || origin === pagesOrigin ||
+  const allowed = origin === appOrigin || !origin || origin === publicOrigin || origin === pagesOrigin ||
     origin === 'https://' + host || origin === 'http://' + host
   if (req.url !== '/ws' || !host || !allowed) {
     socket.end('HTTP/1.1 403 Forbidden\r\n\r\n')
@@ -45,10 +47,14 @@ if (dev) {
   const development = await vite({
     server: { middlewareMode: true, hmr: { server }, allowedHosts: ['.preview.chatgpt.site'] },
   })
-  server.on('request', development.middlewares)
+  server.on('request', (req,res) => {
+    if(req.url?.startsWith('/mobile/')) void mobile(req,res)
+    else development.middlewares(req,res)
+  })
 } else {
   if (!statSync(root + 'index.html', { throwIfNoEntry: false })) throw new Error('請先執行 npm run build')
   server.on('request', (req, res) => {
+    if(req.url?.startsWith('/mobile/')) { void mobile(req,res); return }
     const path = req.url?.split('?')[0] || '/'
     // The mirror hosts the Pages bundle under its original directory as well.
     const file = resolve(root, '.' + path + (path.endsWith('/') ? 'index.html' : ''))
@@ -64,4 +70,4 @@ if (dev) {
     createReadStream(file).on('error', () => res.destroy()).pipe(res)
   })
 }
-server.listen(port, '0.0.0.0', () => console.log('霧隱暗棋 · http://localhost:' + port))
+server.listen(port, sandbox ? '127.0.0.1' : '0.0.0.0', () => console.log('霧隱暗棋 · http://localhost:' + port))

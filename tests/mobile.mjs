@@ -23,9 +23,10 @@ let browser
 async function openPage([width,height],{mobile = false,fullscreen = true,dpr = 2,touch = mobile,nickname}) {
   const page = await browser.newPage({
     viewport:{width,height},isMobile:mobile,hasTouch:touch,deviceScaleFactor:touch ? dpr : 1,locale:'zh-TW',
-    userAgent: mobile && dpr === 1 ? devices['Pixel 5'].userAgent : undefined,
+    userAgent: mobile ? devices['Pixel 5'].userAgent : touch ? devices['iPad Pro 11'].userAgent : undefined,
   })
   page.setDefaultTimeout(10000)
+  page.on('dialog',d=>d.type()==='confirm' && d.message().includes('聊天規範')?d.accept():d.dismiss())
   page.on('pageerror',e=>errors.push(e.message))
   page.on('console',m=>{ if (m.type() === 'error') errors.push(m.text()) })
   if (!fullscreen) await page.addInitScript(()=>{
