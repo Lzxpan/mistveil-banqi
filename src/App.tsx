@@ -10,6 +10,7 @@ import { ThreatList, VariantPicker, variants } from './ui/Variants.tsx'
 import { playSound, setAudio, unlockAudio } from './audio.ts'
 import { turnIndex } from './protocol.ts'
 import { useRoom } from './useRoom.ts'
+import { useWorkshopPresence } from './workshop.ts'
 import { Cover, PhoneTools, RotationHint, tabFlag, flagTab } from './ui/Cover.tsx'
 import { Profile, needsProfile, profileReady } from './ui/Profile.tsx'
 import { canSpeak, portraitUrl, SpeakingPortrait, useMaster } from './ui/Master.tsx'
@@ -162,6 +163,8 @@ export default function App() {
   const dice = paired ? room!.dice : cpu.dice
   const opening = throwing || (!paired && cpu.opening)
   const { board, history, sides, scores, result } = game
+  const playing = online ? !reconnecting : soloTable && cpu.ready && !conflict && canContinue
+  useWorkshopPresence(!inApp && !onCover && !firstVisit && !result && playing)
   const turnNumber = turnIndex(game)
   const lastSkip = game.skips?.at(-1)
   const skipped = lastSkip?.ply === history.length ? lastSkip.seat : null
